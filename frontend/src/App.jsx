@@ -25,9 +25,12 @@ import { TelegramPage } from './features/telegram/TelegramPage.jsx';
 import { TelegramShopBotPage } from './features/telegram/TelegramShopBotPage.jsx';
 import { ReportsPage } from './features/reports/ReportsPage.jsx';
 import { SettingsPage } from './features/settings/SettingsPage.jsx';
+import { BrandingPage } from './features/settings/BrandingPage.jsx';
+import { SocialLinksPage } from './features/settings/SocialLinksPage.jsx';
 import { UsersPage } from './features/users/UsersPage.jsx';
 import { RolesPermissionsPage } from './features/users/RolesPermissionsPage.jsx';
 import { RoleCreatePage } from './features/users/RoleCreatePage.jsx';
+import { HeroSliderPage } from './features/web-manager/HeroSliderPage.jsx';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -84,9 +87,12 @@ export default function App() {
                 <Route path="/admin/telegram-shop" element={<TelegramShopBotPage />} />
                 <Route path="/admin/reports" element={<ReportsPage />} />
                 <Route path="/admin/settings" element={<SettingsPage />} />
+                <Route path="/admin/settings/branding" element={<BrandingPage />} />
+                <Route path="/admin/settings/social-links" element={<SocialLinksPage />} />
                 <Route path="/admin/users" element={<UsersPage />} />
                 <Route path="/admin/roles" element={<RolesPermissionsPage />} />
                 <Route path="/admin/roles/new" element={<RoleCreatePage />} />
+                <Route path="/admin/web-manager/hero-slider" element={<HeroSliderPage />} />
               </Route>
 
               <Route path="*" element={<Navigate to="/" replace />} />

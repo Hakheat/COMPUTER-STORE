@@ -364,3 +364,116 @@ test('Telegram Shop Bot endpoints return catalog and create real telegram orders
   assert.equal(shopToken.body.data.botToken, undefined);
   assert.equal(shopToken.body.data.tokenConfigured, true);
 });
+
+test('Web Manager Hero Slider CRUD and caching work smoothly', async () => {
+  // Unauthenticated POST is rejected
+  const unauth = await req('POST', '/ecommerce/hero-slides', {
+    body: { title: 'Blocked Banner', imageUrl: 'https://example.com/banner.jpg' },
+  });
+  assert.equal(unauth.status, 401);
+
+  // Create two slides
+  const s1 = await req('POST', '/ecommerce/hero-slides', {
+    token: adminToken,
+    body: { title: 'Banner A', imageUrl: 'https://example.com/a.jpg', sortOrder: 1, active: true },
+  });
+  assert.equal(s1.status, 201);
+
+  const s2 = await req('POST', '/ecommerce/hero-slides', {
+    token: adminToken,
+    body: { title: 'Banner B', imageUrl: 'https://example.com/b.jpg', sortOrder: 0, active: true },
+  });
+  assert.equal(s2.status, 201);
+
+  // Public list returns sorted active slides (Banner B before Banner A)
+  const pub1 = await req('GET', '/ecommerce/hero-slides');
+  assert.equal(pub1.status, 200);
+  assert.equal(pub1.body.data.length, 2);
+  assert.equal(pub1.body.data[0].title, 'Banner B');
+
+  // Hide Banner B -> cache invalidated immediately & public list updates
+  const hide = await req('PUT', `/ecommerce/hero-slides/${s2.body.data.id}`, {
+    token: adminToken,
+    body: { active: false },
+  });
+  assert.equal(hide.status, 200);
+
+  const pub2 = await req('GET', '/ecommerce/hero-slides');
+  assert.equal(pub2.status, 200);
+  assert.equal(pub2.body.data.length, 1);
+  assert.equal(pub2.body.data[0].title, 'Banner A');
+
+  // Admin list still sees both slides
+  const all = await req('GET', '/ecommerce/hero-slides/all', { token: adminToken });
+  assert.equal(all.status, 200);
+  assert.equal(all.body.data.length, 2);
+
+  // Delete both slides cleanly
+  const del1 = await req('DELETE', `/ecommerce/hero-slides/${s1.body.data.id}`, { token: adminToken });
+  assert.equal(del1.status, 200);
+  const del2 = await req('DELETE', `/ecommerce/hero-slides/${s2.body.data.id}`, { token: adminToken });
+  assert.equal(del2.status, 200);
+
+  const pubAfter = await req('GET', '/ecommerce/hero-slides');
+  assert.equal(pubAfter.status, 200);
+  assert.equal(pubAfter.body.data.length, 0);
+});
+
+test('Social Links CRUD and caching work smoothly', async () => {
+  const unauth = await req('POST', '/ecommerce/social-links', {
+    body: { platform: 'facebook', label: 'FB', url: 'https://facebook.com/test' },
+  });
+  assert.equal(unauth.status, 401);
+
+  const l1 = await req('POST', '/ecommerce/social-links', {
+    token: adminToken,
+    body: { platform: 'facebook', label: 'Facebook Page', url: 'https://facebook.com/cc', sortOrder: 0, active: true },
+  });
+  assert.equal(l1.status, 201);
+
+  const l2 = await req('POST', '/ecommerce/social-links', {
+    token: adminToken,
+    body: { platform: 'telegram', label: 'Telegram Bot', url: 'https://t.me/computer01_bot', sortOrder: 1, active: true },
+  });
+  assert.equal(l2.status, 201);
+
+  const pub1 = await req('GET', '/ecommerce/social-links');
+  assert.equal(pub1.status, 200);
+  assert.equal(pub1.body.data.length, 2);
+
+  await req('PUT', `/ecommerce/social-links/${l1.body.data.id}`, {
+    token: adminToken,
+    body: { active: false },
+  });
+  const pub2 = await req('GET', '/ecommerce/social-links');
+  assert.equal(pub2.body.data.length, 1);
+  assert.equal(pub2.body.data[0].platform, 'telegram');
+
+  assert.equal((await req('DELETE', `/ecommerce/social-links/${l1.body.data.id}`, { token: adminToken })).status, 200);
+  assert.equal((await req('DELETE', `/ecommerce/social-links/${l2.body.data.id}`, { token: adminToken })).status, 200);
+  assert.equal((await req('GET', '/ecommerce/social-links')).body.data.length, 0);
+});
+
+test('Website Branding GET/PUT and cache invalidation work', async () => {
+  const unauth = await req('PUT', '/ecommerce/branding', { body: { siteName: 'Hack' } });
+  assert.equal(unauth.status, 401);
+
+  const initial = await req('GET', '/ecommerce/branding');
+  assert.equal(initial.status, 200);
+  assert.equal(initial.body.data.siteName, 'COMPUTER STORE');
+
+  const updated = await req('PUT', '/ecommerce/branding', {
+    token: adminToken,
+    body: {
+      siteName: 'TECH HUB KH',
+      subtitle: 'Best PC Store',
+      logoUrl: 'https://example.com/logo.png',
+    },
+  });
+  assert.equal(updated.status, 200);
+
+  const after = await req('GET', '/ecommerce/branding');
+  assert.equal(after.status, 200);
+  assert.equal(after.body.data.siteName, 'TECH HUB KH');
+  assert.equal(after.body.data.logoUrl, 'https://example.com/logo.png');
+});

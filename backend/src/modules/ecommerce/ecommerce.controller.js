@@ -1,4 +1,5 @@
 import { getDatabase } from '../../database/index.js';
+import { cacheService } from '../../common/cache/cache.service.js';
 import { NotFoundError } from '../../common/exceptions/app.error.js';
 import { paginate, sendSuccess } from '../../common/helpers/response.helper.js';
 import { existingWebsiteAdapter } from '../../integrations/existing-website/website.adapter.js';
@@ -47,11 +48,186 @@ export const ecommerceController = {
   },
 
   async getCategories(_req, res) {
-    return sendSuccess(res, await getDatabase().findAll('categories'));
+    const cacheKey = 'web:categories';
+    const cached = await cacheService.get(cacheKey);
+    if (cached) {
+      res.setHeader('X-Cache', 'HIT');
+      return sendSuccess(res, cached);
+    }
+    const rows = await getDatabase().findAll('categories');
+    await cacheService.set(cacheKey, rows, 60);
+    res.setHeader('X-Cache', 'MISS');
+    return sendSuccess(res, rows);
   },
 
   async getBrands(_req, res) {
-    return sendSuccess(res, await getDatabase().findAll('brands'));
+    const cacheKey = 'web:brands';
+    const cached = await cacheService.get(cacheKey);
+    if (cached) {
+      res.setHeader('X-Cache', 'HIT');
+      return sendSuccess(res, cached);
+    }
+    const rows = await getDatabase().findAll('brands');
+    await cacheService.set(cacheKey, rows, 60);
+    res.setHeader('X-Cache', 'MISS');
+    return sendSuccess(res, rows);
+  },
+
+  async getHeroSlides(_req, res) {
+    const cacheKey = 'web:hero_slides';
+    const cached = await cacheService.get(cacheKey);
+    if (cached) {
+      res.setHeader('X-Cache', 'HIT');
+      return sendSuccess(res, cached);
+    }
+    const db = getDatabase();
+    const rows = await db.findAll('heroSlides', (s) => s.active !== false);
+    rows.sort((a, b) => Number(a.sortOrder ?? 0) - Number(b.sortOrder ?? 0));
+    await cacheService.set(cacheKey, rows, 60);
+    res.setHeader('X-Cache', 'MISS');
+    return sendSuccess(res, rows);
+  },
+
+  async getAllHeroSlides(_req, res) {
+    const db = getDatabase();
+    const rows = await db.findAll('heroSlides');
+    rows.sort((a, b) => Number(a.sortOrder ?? 0) - Number(b.sortOrder ?? 0));
+    return sendSuccess(res, rows);
+  },
+
+  async createHeroSlide(req, res) {
+    const db = getDatabase();
+    const existing = await db.findAll('heroSlides');
+    const created = await db.insert('heroSlides', {
+      title: String(req.body.title || '').trim() || `Banner ${existing.length + 1}`,
+      imageUrl: String(req.body.imageUrl || '').trim(),
+      linkUrl: String(req.body.linkUrl || '').trim(),
+      sortOrder: Number.isFinite(Number(req.body.sortOrder)) ? Number(req.body.sortOrder) : existing.length,
+      active: req.body.active !== false,
+    });
+    await cacheService.invalidatePrefix('web:');
+    return sendSuccess(res, created, 'Hero slide created', 201);
+  },
+
+  async updateHeroSlide(req, res) {
+    const db = getDatabase();
+    const existing = await db.findById('heroSlides', req.params.id);
+    if (!existing) throw new NotFoundError('Hero slide not found');
+    const patch = {};
+    if (req.body.title !== undefined) patch.title = String(req.body.title || '').trim();
+    if (req.body.imageUrl !== undefined) patch.imageUrl = String(req.body.imageUrl || '').trim();
+    if (req.body.linkUrl !== undefined) patch.linkUrl = String(req.body.linkUrl || '').trim();
+    if (req.body.sortOrder !== undefined) patch.sortOrder = Number(req.body.sortOrder) || 0;
+    if (req.body.active !== undefined) patch.active = Boolean(req.body.active);
+    const updated = await db.update('heroSlides', req.params.id, patch);
+    await cacheService.invalidatePrefix('web:');
+    return sendSuccess(res, updated, 'Hero slide updated');
+  },
+
+  async deleteHeroSlide(req, res) {
+    const db = getDatabase();
+    const existing = await db.findById('heroSlides', req.params.id);
+    if (!existing) throw new NotFoundError('Hero slide not found');
+    await db.delete('heroSlides', req.params.id);
+    await cacheService.invalidatePrefix('web:');
+    return sendSuccess(res, { id: req.params.id }, 'Hero slide deleted');
+  },
+
+  async getSocialLinks(_req, res) {
+    const cacheKey = 'web:social_links';
+    const cached = await cacheService.get(cacheKey);
+    if (cached) {
+      res.setHeader('X-Cache', 'HIT');
+      return sendSuccess(res, cached);
+    }
+    const db = getDatabase();
+    const rows = await db.findAll('socialLinks', (s) => s.active !== false);
+    rows.sort((a, b) => Number(a.sortOrder ?? 0) - Number(b.sortOrder ?? 0));
+    await cacheService.set(cacheKey, rows, 60);
+    res.setHeader('X-Cache', 'MISS');
+    return sendSuccess(res, rows);
+  },
+
+  async getAllSocialLinks(_req, res) {
+    const db = getDatabase();
+    const rows = await db.findAll('socialLinks');
+    rows.sort((a, b) => Number(a.sortOrder ?? 0) - Number(b.sortOrder ?? 0));
+    return sendSuccess(res, rows);
+  },
+
+  async createSocialLink(req, res) {
+    const db = getDatabase();
+    const existing = await db.findAll('socialLinks');
+    const created = await db.insert('socialLinks', {
+      platform: String(req.body.platform || 'website').toLowerCase(),
+      label: String(req.body.label || '').trim() || 'Link',
+      url: String(req.body.url || '').trim(),
+      sortOrder: Number.isFinite(Number(req.body.sortOrder)) ? Number(req.body.sortOrder) : existing.length,
+      active: req.body.active !== false,
+    });
+    await cacheService.invalidatePrefix('web:');
+    return sendSuccess(res, created, 'Social link created', 201);
+  },
+
+  async updateSocialLink(req, res) {
+    const db = getDatabase();
+    const existing = await db.findById('socialLinks', req.params.id);
+    if (!existing) throw new NotFoundError('Social link not found');
+    const patch = {};
+    if (req.body.platform !== undefined) patch.platform = String(req.body.platform || 'website').toLowerCase();
+    if (req.body.label !== undefined) patch.label = String(req.body.label || '').trim();
+    if (req.body.url !== undefined) patch.url = String(req.body.url || '').trim();
+    if (req.body.sortOrder !== undefined) patch.sortOrder = Number(req.body.sortOrder) || 0;
+    if (req.body.active !== undefined) patch.active = Boolean(req.body.active);
+    const updated = await db.update('socialLinks', req.params.id, patch);
+    await cacheService.invalidatePrefix('web:');
+    return sendSuccess(res, updated, 'Social link updated');
+  },
+
+  async deleteSocialLink(req, res) {
+    const db = getDatabase();
+    const existing = await db.findById('socialLinks', req.params.id);
+    if (!existing) throw new NotFoundError('Social link not found');
+    await db.delete('socialLinks', req.params.id);
+    await cacheService.invalidatePrefix('web:');
+    return sendSuccess(res, { id: req.params.id }, 'Social link deleted');
+  },
+
+  async getBranding(_req, res) {
+    const cacheKey = 'web:branding';
+    const cached = await cacheService.get(cacheKey);
+    if (cached) {
+      res.setHeader('X-Cache', 'HIT');
+      return sendSuccess(res, cached);
+    }
+    const db = getDatabase();
+    const doc = await db.findById('siteBranding', 'default');
+    const data = doc || {
+      id: 'default',
+      siteName: 'COMPUTER STORE',
+      subtitle: 'Laptop & PC Store, Phnom Penh',
+      logoUrl: '',
+      footerText: 'COMPUTER STORE · Phnom Penh, Cambodia (Asia/Phnom_Penh) · USD & KHR',
+    };
+    await cacheService.set(cacheKey, data, 60);
+    res.setHeader('X-Cache', 'MISS');
+    return sendSuccess(res, data);
+  },
+
+  async updateBranding(req, res) {
+    const db = getDatabase();
+    const existing = await db.findById('siteBranding', 'default');
+    const payload = {
+      siteName: String(req.body.siteName ?? existing?.siteName ?? 'COMPUTER STORE').trim() || 'COMPUTER STORE',
+      subtitle: String(req.body.subtitle ?? existing?.subtitle ?? '').trim(),
+      logoUrl: String(req.body.logoUrl ?? existing?.logoUrl ?? '').trim(),
+      footerText: String(req.body.footerText ?? existing?.footerText ?? '').trim(),
+    };
+    const saved = existing
+      ? await db.update('siteBranding', 'default', payload)
+      : await db.insert('siteBranding', { id: 'default', ...payload });
+    await cacheService.invalidatePrefix('web:');
+    return sendSuccess(res, saved, 'Website branding updated');
   },
 
   async checkout(req, res) {

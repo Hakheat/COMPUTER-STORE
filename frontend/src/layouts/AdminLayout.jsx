@@ -29,6 +29,10 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Languages,
+  Globe,
+  Images,
+  Link2,
+  Palette,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext.jsx';
 import { useApp } from '../contexts/AppContext.jsx';
@@ -60,6 +64,8 @@ export function AdminLayout() {
     location.pathname.startsWith('/admin/users') ||
     location.pathname.startsWith('/admin/roles');
   const [usersOpen, setUsersOpen] = useState(isUsersRoute);
+  const isWebManagerRoute = location.pathname.startsWith('/admin/web-manager');
+  const [webManagerOpen, setWebManagerOpen] = useState(isWebManagerRoute);
 
   const initials = (user?.name || 'U')
     .split(' ')
@@ -91,8 +97,14 @@ export function AdminLayout() {
     { to: '/admin/roles', label: t.rolesPermissions || 'Roles & Permissions', icon: ShieldCheck, perm: 'roles.manage' },
   ].filter((item) => hasPermission(item.perm));
 
+  const webManagerItems = [
+    { to: '/admin/web-manager/hero-slider', label: t.heroSlider || 'Upload Hero Slider', icon: Images },
+  ];
+
   const settingsItems = [
     { to: '/admin/settings', label: t.generalSettings || 'General', icon: Settings, perm: 'settings.manage' },
+    { to: '/admin/settings/branding', label: t.websiteBranding || 'Website Branding', icon: Palette, perm: 'settings.manage' },
+    { to: '/admin/settings/social-links', label: t.socialLinks || 'Social Links', icon: Link2, perm: 'settings.manage' },
     { to: '/admin/telegram', label: t.telegramNotifyBot || 'Notify Bot', icon: Send, perm: 'telegram.manage' },
     { to: '/admin/telegram-shop', label: t.telegramShopBot || 'Shop Bot', icon: Bot, perm: 'telegram.manage' },
   ].filter((item) => hasPermission(item.perm));
@@ -220,6 +232,55 @@ export function AdminLayout() {
             )}
           </React.Fragment>
         ))}
+
+        {webManagerItems.length > 0 && (
+          <div>
+            <button
+              type="button"
+              title={t.webManager || 'Web Manager'}
+              onClick={() => (collapsed && !isMobile ? toggleCollapsed() : setWebManagerOpen((o) => !o))}
+              className={`w-full flex items-center ${!isMobile && collapsed ? 'justify-center px-2' : 'justify-between gap-3 px-3.5'} rounded-xl border py-2.5 text-[15px] font-medium transition-all ${
+                isWebManagerRoute
+                  ? 'bg-blue-50/80 border-blue-200 text-blue-700 dark:bg-blue-950/50 dark:border-blue-800/80 dark:text-blue-300'
+                  : 'bg-slate-50/60 border-slate-200/70 text-slate-700 hover:bg-slate-100 dark:bg-slate-800/35 dark:border-slate-800 dark:text-slate-200 dark:hover:bg-slate-800/80'
+              }`}
+            >
+              <span className="flex items-center gap-3 truncate">
+                <Globe className="h-[18px] w-[18px] shrink-0" />
+                {(isMobile || !collapsed) && <span className="truncate">{t.webManager || 'Web Manager'}</span>}
+              </span>
+              {(isMobile || !collapsed) && (
+                <ChevronDown
+                  className={`h-4 w-4 shrink-0 text-slate-400 transition-transform duration-200 ${
+                    webManagerOpen ? 'rotate-180' : ''
+                  }`}
+                />
+              )}
+            </button>
+
+            {(isMobile || !collapsed) && webManagerOpen && (
+              <div className="mt-1.5 ml-3 pl-3 border-l border-slate-200 dark:border-slate-800 space-y-1.5 animate-fade-in-up">
+                {webManagerItems.map(({ to, label, icon: Icon }) => (
+                  <NavLink
+                    key={to}
+                    to={to}
+                    onClick={() => setMobileOpen(false)}
+                    className={({ isActive }) =>
+                      `flex items-center gap-2.5 rounded-lg border px-3 py-2 text-sm font-medium transition ${
+                        isActive
+                          ? 'bg-blue-50 border-blue-200 text-blue-700 dark:bg-blue-950/60 dark:border-blue-800 dark:text-blue-300'
+                          : 'bg-transparent border-slate-200/60 text-slate-600 hover:bg-slate-100 dark:border-slate-800 dark:text-slate-300 dark:hover:bg-slate-800'
+                      }`
+                    }
+                  >
+                    <Icon className="h-4 w-4 shrink-0" />
+                    <span className="truncate">{label}</span>
+                  </NavLink>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
 
         {userMgmtItems.length > 0 && (
           <div>

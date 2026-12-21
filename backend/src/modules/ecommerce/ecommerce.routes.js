@@ -2,8 +2,36 @@ import { z } from 'zod';
 import { Router } from 'express';
 import { PAYMENT_METHODS } from '../../common/constants/index.js';
 import { asyncHandler } from '../../common/helpers/response.helper.js';
+import { authenticate } from '../../middleware/auth.middleware.js';
 import { validate } from '../../middleware/validation.middleware.js';
 import { ecommerceController } from './ecommerce.controller.js';
+
+const heroSlideCreateSchema = z.object({
+  title: z.string().max(120).optional().default(''),
+  imageUrl: z.string().min(5, 'Image URL is required'),
+  linkUrl: z.string().max(500).optional().default(''),
+  sortOrder: z.coerce.number().int().min(0).optional(),
+  active: z.boolean().optional().default(true),
+});
+
+const heroSlideUpdateSchema = heroSlideCreateSchema.partial();
+
+const socialLinkCreateSchema = z.object({
+  platform: z.string().min(2).max(40),
+  label: z.string().min(1).max(80),
+  url: z.string().min(3).max(500),
+  sortOrder: z.coerce.number().int().min(0).optional(),
+  active: z.boolean().optional().default(true),
+});
+
+const socialLinkUpdateSchema = socialLinkCreateSchema.partial();
+
+const brandingSchema = z.object({
+  siteName: z.string().min(1).max(100).optional(),
+  subtitle: z.string().max(160).optional(),
+  logoUrl: z.string().max(500).optional(),
+  footerText: z.string().max(300).optional(),
+});
 
 const checkoutSchema = z.object({
   customerName: z.string().min(2),
@@ -20,6 +48,18 @@ router.get('/catalog', asyncHandler(ecommerceController.getCatalog));
 router.get('/products/:id', asyncHandler(ecommerceController.getProductById));
 router.get('/categories', asyncHandler(ecommerceController.getCategories));
 router.get('/brands', asyncHandler(ecommerceController.getBrands));
+router.get('/hero-slides', asyncHandler(ecommerceController.getHeroSlides));
+router.get('/hero-slides/all', authenticate, asyncHandler(ecommerceController.getAllHeroSlides));
+router.post('/hero-slides', authenticate, validate(heroSlideCreateSchema), asyncHandler(ecommerceController.createHeroSlide));
+router.put('/hero-slides/:id', authenticate, validate(heroSlideUpdateSchema), asyncHandler(ecommerceController.updateHeroSlide));
+router.delete('/hero-slides/:id', authenticate, asyncHandler(ecommerceController.deleteHeroSlide));
+router.get('/social-links', asyncHandler(ecommerceController.getSocialLinks));
+router.get('/social-links/all', authenticate, asyncHandler(ecommerceController.getAllSocialLinks));
+router.post('/social-links', authenticate, validate(socialLinkCreateSchema), asyncHandler(ecommerceController.createSocialLink));
+router.put('/social-links/:id', authenticate, validate(socialLinkUpdateSchema), asyncHandler(ecommerceController.updateSocialLink));
+router.delete('/social-links/:id', authenticate, asyncHandler(ecommerceController.deleteSocialLink));
+router.get('/branding', asyncHandler(ecommerceController.getBranding));
+router.put('/branding', authenticate, validate(brandingSchema), asyncHandler(ecommerceController.updateBranding));
 router.post('/checkout', validate(checkoutSchema), asyncHandler(ecommerceController.checkout));
 
 export default router;

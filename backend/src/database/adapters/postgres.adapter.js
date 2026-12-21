@@ -17,6 +17,9 @@ const INVALIDATE_COLLECTIONS = new Set([
   'warranties',
   'repairs',
   'telegramConfig',
+  'heroSlides',
+  'socialLinks',
+  'siteBranding',
 ]);
 
 function invalidateIfHot(collection) {
@@ -25,6 +28,9 @@ function invalidateIfHot(collection) {
     cacheService.invalidatePrefix('reports:');
     if (collection === 'products' || collection === 'inventory' || collection === 'orders' || collection === 'telegramConfig') {
       cacheService.invalidatePrefix('bot:');
+    }
+    if (collection === 'heroSlides' || collection === 'socialLinks' || collection === 'siteBranding' || collection === 'categories' || collection === 'brands') {
+      cacheService.invalidatePrefix('web:');
     }
   }
 }
