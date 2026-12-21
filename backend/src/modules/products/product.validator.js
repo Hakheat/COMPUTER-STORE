@@ -7,6 +7,7 @@ export const createProductSchema = z.object({
   nameKm: z.string().max(200).optional().default(''),
   description: z.string().max(2000).optional().default(''),
   categoryId: z.string().min(1),
+  subCategory: z.string().max(120).optional().default(''),
   brandId: z.string().min(1),
   model: z.string().max(100).optional().default(''),
   costPrice: z.number().nonnegative(),

@@ -27,7 +27,13 @@ export const ecommerceController = {
       return {
         ...existingWebsiteAdapter.mapProductForStorefront(p),
         categoryId: p.categoryId,
+        subCategory: p.subCategory || '',
         brandId: p.brandId,
+        model: p.model || '',
+        ram: p.ram || '',
+        storage: p.storage || '',
+        specs: p.specs || {},
+        tags: p.tags || [],
         description: p.description,
         availableStock: available,
         inStock: available > 0,
@@ -54,7 +60,7 @@ export const ecommerceController = {
       res.setHeader('X-Cache', 'HIT');
       return sendSuccess(res, cached);
     }
-    const rows = await getDatabase().findAll('categories');
+    const rows = await getDatabase().findAll('categories', (c) => c.status !== 'inactive');
     await cacheService.set(cacheKey, rows, 60);
     res.setHeader('X-Cache', 'MISS');
     return sendSuccess(res, rows);
@@ -67,7 +73,7 @@ export const ecommerceController = {
       res.setHeader('X-Cache', 'HIT');
       return sendSuccess(res, cached);
     }
-    const rows = await getDatabase().findAll('brands');
+    const rows = await getDatabase().findAll('brands', (b) => b.status !== 'inactive');
     await cacheService.set(cacheKey, rows, 60);
     res.setHeader('X-Cache', 'MISS');
     return sendSuccess(res, rows);
@@ -228,6 +234,51 @@ export const ecommerceController = {
       : await db.insert('siteBranding', { id: 'default', ...payload });
     await cacheService.invalidatePrefix('web:');
     return sendSuccess(res, saved, 'Website branding updated');
+  },
+
+  async getContact(_req, res) {
+    const cacheKey = 'web:contact';
+    const cached = await cacheService.get(cacheKey);
+    if (cached) {
+      res.setHeader('X-Cache', 'HIT');
+      return sendSuccess(res, cached);
+    }
+    const db = getDatabase();
+    const doc = await db.findById('siteContact', 'default');
+    const data = doc || {
+      id: 'default',
+      phone: '+855 23 888 999',
+      email: 'support@computerstore.kh',
+      addressEn: 'Phnom Penh, Cambodia',
+      addressKm: 'រាជធានីភ្នំពេញ, កម្ពុជា',
+      hoursEn: 'Mon – Sun · 8:00 AM – 8:00 PM',
+      hoursKm: 'ច័ន្ទ – អាទិត្យ · 8:00 – 20:00',
+      mapQuery: 'Phnom Penh, Cambodia',
+      mapEmbedUrl: '',
+    };
+    await cacheService.set(cacheKey, data, 60);
+    res.setHeader('X-Cache', 'MISS');
+    return sendSuccess(res, data);
+  },
+
+  async updateContact(req, res) {
+    const db = getDatabase();
+    const existing = await db.findById('siteContact', 'default');
+    const payload = {
+      phone: String(req.body.phone ?? existing?.phone ?? '+855 23 888 999').trim(),
+      email: String(req.body.email ?? existing?.email ?? '').trim(),
+      addressEn: String(req.body.addressEn ?? existing?.addressEn ?? '').trim(),
+      addressKm: String(req.body.addressKm ?? existing?.addressKm ?? '').trim(),
+      hoursEn: String(req.body.hoursEn ?? existing?.hoursEn ?? '').trim(),
+      hoursKm: String(req.body.hoursKm ?? existing?.hoursKm ?? '').trim(),
+      mapQuery: String(req.body.mapQuery ?? existing?.mapQuery ?? 'Phnom Penh, Cambodia').trim() || 'Phnom Penh, Cambodia',
+      mapEmbedUrl: String(req.body.mapEmbedUrl ?? existing?.mapEmbedUrl ?? '').trim(),
+    };
+    const saved = existing
+      ? await db.update('siteContact', 'default', payload)
+      : await db.insert('siteContact', { id: 'default', ...payload });
+    await cacheService.invalidatePrefix('web:');
+    return sendSuccess(res, saved, 'Contact settings updated');
   },
 
   async checkout(req, res) {

@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
 import {
   LayoutDashboard,
   LineChart,
@@ -32,14 +33,25 @@ import {
   Globe,
   Images,
   Link2,
+  MapPin,
   Palette,
+  KeyRound,
 } from 'lucide-react';
+import { apiClient } from '../services/api/client.js';
 import { useAuth } from '../contexts/AuthContext.jsx';
 import { useApp } from '../contexts/AppContext.jsx';
 
 export function AdminLayout() {
   const { user, logout, hasPermission } = useAuth();
   const { t, lang, setLang, dark, setDark } = useApp();
+  const { data: branding } = useQuery({
+    queryKey: ['public-branding'],
+    queryFn: async () => (await apiClient.get('/ecommerce/branding')).data.data,
+    staleTime: 60000,
+  });
+  const brandName = branding?.siteName || t.appName;
+  const brandLogoUrl = branding?.logoUrl || '';
+  const brandInitial = (brandName || 'E').trim().charAt(0).toUpperCase() || 'E';
   const navigate = useNavigate();
   const location = useLocation();
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -56,6 +68,8 @@ export function AdminLayout() {
     location.pathname.startsWith('/admin/categories') ||
     location.pathname.startsWith('/admin/brands');
   const [productsOpen, setProductsOpen] = useState(isProductsRoute);
+  const isPaymentsRoute = location.pathname.startsWith('/admin/payments');
+  const [paymentsOpen, setPaymentsOpen] = useState(isPaymentsRoute);
   const isSettingsRoute =
     location.pathname.startsWith('/admin/settings') ||
     location.pathname.startsWith('/admin/telegram');
@@ -79,11 +93,15 @@ export function AdminLayout() {
     { to: '/admin/analytics', label: t.analytics || 'Analytics', icon: LineChart, perm: 'reports.view' },
     { to: '/pos', label: t.pos, icon: CreditCard, perm: 'pos.operate' },
     { to: '/admin/orders', label: t.orders, icon: ShoppingBag, perm: 'orders.view' },
-    { to: '/admin/payments', label: t.payments || 'Payments', icon: Wallet, perm: 'payments.view' },
     { to: '/admin/inventory', label: t.inventory, icon: Boxes, perm: 'inventory.view' },
     { to: '/admin/transfers', label: t.transfers, icon: ArrowLeftRight, perm: 'inventory.view' },
     { to: '/admin/after-sales', label: t.afterSales, icon: Wrench, perm: 'warranties.manage' },
     { to: '/admin/reports', label: t.reports, icon: BarChart3, perm: 'reports.view' },
+  ].filter((item) => hasPermission(item.perm));
+
+  const paymentItems = [
+    { to: '/admin/payments', label: t.allPayments || 'All Payments', icon: Wallet, perm: 'payments.view' },
+    { to: '/admin/payments/settings', label: t.paymentSettings || 'Payment Setting', icon: KeyRound, perm: 'settings.manage' },
   ].filter((item) => hasPermission(item.perm));
 
   const productItems = [
@@ -104,6 +122,7 @@ export function AdminLayout() {
   const settingsItems = [
     { to: '/admin/settings', label: t.generalSettings || 'General', icon: Settings, perm: 'settings.manage' },
     { to: '/admin/settings/branding', label: t.websiteBranding || 'Website Branding', icon: Palette, perm: 'settings.manage' },
+    { to: '/admin/settings/contact', label: t.contactPage || 'Contact Page', icon: MapPin, perm: 'settings.manage' },
     { to: '/admin/settings/social-links', label: t.socialLinks || 'Social Links', icon: Link2, perm: 'settings.manage' },
     { to: '/admin/telegram', label: t.telegramNotifyBot || 'Notify Bot', icon: Send, perm: 'telegram.manage' },
     { to: '/admin/telegram-shop', label: t.telegramShopBot || 'Shop Bot', icon: Bot, perm: 'telegram.manage' },
@@ -125,9 +144,19 @@ export function AdminLayout() {
     <>
       <div className={`h-14 ${!isMobile && collapsed ? 'px-2 justify-center' : 'px-4 justify-between'} flex items-center border-b border-slate-200 dark:border-slate-800`}>
         <div className="flex items-center gap-2.5 min-w-0">
-          <div className="h-8 w-8 rounded-lg bg-blue-600 text-white flex items-center justify-center font-bold shrink-0">E</div>
+          {brandLogoUrl ? (
+            <img
+              src={brandLogoUrl}
+              alt={brandName}
+              className="h-8 w-8 rounded-lg object-cover shrink-0 border border-slate-200 dark:border-slate-700"
+            />
+          ) : (
+            <div className="h-8 w-8 rounded-lg bg-blue-600 text-white flex items-center justify-center font-bold shrink-0">
+              {brandInitial}
+            </div>
+          )}
           {(isMobile || !collapsed) && (
-            <span className="font-bold text-lg text-slate-900 dark:text-white truncate">{t.appName}</span>
+            <span className="font-bold text-lg text-slate-900 dark:text-white truncate">{brandName}</span>
           )}
         </div>
         {isMobile ? (
@@ -181,7 +210,57 @@ export function AdminLayout() {
               {(isMobile || !collapsed) && <span className="truncate">{label}</span>}
             </NavLink>
 
-            {to === '/admin/payments' && productItems.length > 0 && (
+            {to === '/admin/orders' && paymentItems.length > 0 && (
+              <div>
+                <button
+                  type="button"
+                  title={t.payments || 'Payments'}
+                  onClick={() => (collapsed && !isMobile ? toggleCollapsed() : setPaymentsOpen((o) => !o))}
+                  className={`w-full flex items-center ${!isMobile && collapsed ? 'justify-center px-2' : 'justify-between gap-3 px-3.5'} rounded-xl border py-2.5 text-[15px] font-medium transition-all ${
+                    isPaymentsRoute
+                      ? 'bg-blue-50/80 border-blue-200 text-blue-700 dark:bg-blue-950/50 dark:border-blue-800/80 dark:text-blue-300'
+                      : 'bg-slate-50/60 border-slate-200/70 text-slate-700 hover:bg-slate-100 dark:bg-slate-800/35 dark:border-slate-800 dark:text-slate-200 dark:hover:bg-slate-800/80'
+                  }`}
+                >
+                  <span className="flex items-center gap-3 truncate">
+                    <Wallet className="h-[18px] w-[18px] shrink-0" />
+                    {(isMobile || !collapsed) && <span className="truncate">{t.payments || 'Payments'}</span>}
+                  </span>
+                  {(isMobile || !collapsed) && (
+                    <ChevronDown
+                      className={`h-4 w-4 shrink-0 text-slate-400 transition-transform duration-200 ${
+                        paymentsOpen ? 'rotate-180' : ''
+                      }`}
+                    />
+                  )}
+                </button>
+
+                {(isMobile || !collapsed) && paymentsOpen && (
+                  <div className="mt-1.5 ml-3 pl-3 border-l border-slate-200 dark:border-slate-800 space-y-1.5 animate-fade-in-up">
+                    {paymentItems.map(({ to: subTo, label: subLabel, icon: SubIcon }) => (
+                      <NavLink
+                        key={subTo}
+                        to={subTo}
+                        end={subTo === '/admin/payments'}
+                        onClick={() => setMobileOpen(false)}
+                        className={({ isActive }) =>
+                          `flex items-center gap-2.5 rounded-lg border px-3 py-2 text-sm font-medium transition ${
+                            isActive
+                              ? 'bg-blue-50 border-blue-200 text-blue-700 dark:bg-blue-950/60 dark:border-blue-800 dark:text-blue-300'
+                              : 'bg-transparent border-slate-200/60 text-slate-600 hover:bg-slate-100 dark:border-slate-800 dark:text-slate-300 dark:hover:bg-slate-800'
+                          }`
+                        }
+                      >
+                        <SubIcon className="h-4 w-4 shrink-0" />
+                        <span className="truncate">{subLabel}</span>
+                      </NavLink>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {to === '/admin/orders' && productItems.length > 0 && (
               <div>
                 <button
                   type="button"

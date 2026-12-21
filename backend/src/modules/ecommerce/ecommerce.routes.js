@@ -33,6 +33,17 @@ const brandingSchema = z.object({
   footerText: z.string().max(300).optional(),
 });
 
+const contactSchema = z.object({
+  phone: z.string().max(80).optional(),
+  email: z.string().max(120).optional(),
+  addressEn: z.string().max(250).optional(),
+  addressKm: z.string().max(250).optional(),
+  hoursEn: z.string().max(120).optional(),
+  hoursKm: z.string().max(120).optional(),
+  mapQuery: z.string().max(300).optional(),
+  mapEmbedUrl: z.string().max(1000).optional(),
+});
+
 const checkoutSchema = z.object({
   customerName: z.string().min(2),
   phone: z.string().min(6),
@@ -60,6 +71,8 @@ router.put('/social-links/:id', authenticate, validate(socialLinkUpdateSchema), 
 router.delete('/social-links/:id', authenticate, asyncHandler(ecommerceController.deleteSocialLink));
 router.get('/branding', asyncHandler(ecommerceController.getBranding));
 router.put('/branding', authenticate, validate(brandingSchema), asyncHandler(ecommerceController.updateBranding));
+router.get('/contact', asyncHandler(ecommerceController.getContact));
+router.put('/contact', authenticate, validate(contactSchema), asyncHandler(ecommerceController.updateContact));
 router.post('/checkout', validate(checkoutSchema), asyncHandler(ecommerceController.checkout));
 
 export default router;

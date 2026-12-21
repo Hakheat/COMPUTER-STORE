@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import React, { useEffect, useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, Save, Upload, Loader2 } from 'lucide-react';
 import { apiClient, getApiErrorMessage } from '../../services/api/client.js';
@@ -11,6 +11,8 @@ const inputCls =
 const labelCls = 'block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1.5';
 
 export function ProductCreatePage() {
+  const { id } = useParams();
+  const isEdit = Boolean(id);
   const { t } = useApp();
   const navigate = useNavigate();
   const qc = useQueryClient();
@@ -24,6 +26,7 @@ export function ProductCreatePage() {
     name: '',
     nameKm: '',
     categoryId: 'cat_laptop',
+    subCategory: '',
     brandId: 'brd_apple',
     model: '',
     costPrice: '',
@@ -53,10 +56,49 @@ export function ProductCreatePage() {
     queryFn: async () => (await apiClient.get('/brands', { params: { limit: 100 } })).data.data,
   });
 
-  const createMutation = useMutation({
-    mutationFn: (payload) => apiClient.post('/products', payload),
+  const { data: existingProduct, isLoading: loadingProduct } = useQuery({
+    queryKey: ['product', id],
+    queryFn: async () => (await apiClient.get(`/products/${id}`)).data.data,
+    enabled: isEdit,
+  });
+
+  useEffect(() => {
+    if (existingProduct) {
+      if (existingProduct.khrExchangeRate) setKhrRate(Number(existingProduct.khrExchangeRate));
+      setForm({
+        sku: existingProduct.sku || '',
+        barcode: existingProduct.barcode || '',
+        name: existingProduct.name || '',
+        nameKm: existingProduct.nameKm || '',
+        categoryId: existingProduct.categoryId || 'cat_laptop',
+        subCategory: existingProduct.subCategory || '',
+        brandId: existingProduct.brandId || 'brd_apple',
+        model: existingProduct.model || '',
+        costPrice: existingProduct.costPrice ?? '',
+        sellingPrice: existingProduct.sellingPrice ?? '',
+        wholesalePrice: existingProduct.wholesalePrice ?? '',
+        discountPrice: existingProduct.discountPrice ?? '',
+        color: existingProduct.color || '',
+        storage: existingProduct.storage || '',
+        ram: existingProduct.ram || '',
+        condition: existingProduct.condition || 'new',
+        warrantyMonths: existingProduct.warrantyMonths ?? 12,
+        lowStockThreshold: existingProduct.lowStockThreshold ?? 5,
+        status: existingProduct.status || 'active',
+        trackSerial: Boolean(existingProduct.trackSerial),
+        featured: Boolean(existingProduct.featured),
+        imageUrl: Array.isArray(existingProduct.images) && existingProduct.images[0] ? existingProduct.images[0] : '',
+        description: existingProduct.description || '',
+      });
+    }
+  }, [existingProduct]);
+
+  const saveMutation = useMutation({
+    mutationFn: (payload) => (isEdit ? apiClient.patch(`/products/${id}`, payload) : apiClient.post('/products', payload)),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['products'] });
+      if (isEdit) qc.invalidateQueries({ queryKey: ['product', id] });
+      qc.invalidateQueries({ queryKey: ['public-catalog'] });
       qc.invalidateQueries({ queryKey: ['dashboard'] });
       navigate('/admin/products');
     },
@@ -115,12 +157,13 @@ export function ProductCreatePage() {
     const sellUsd = Number(form.sellingPrice || 0);
     const wholesaleUsd = form.wholesalePrice !== '' ? Number(form.wholesalePrice) : null;
     const discountUsd = form.discountPrice !== '' ? Number(form.discountPrice) : null;
-    createMutation.mutate({
+    saveMutation.mutate({
       sku: form.sku.trim(),
       barcode: form.barcode.trim() || null,
       name: form.name.trim(),
       nameKm: form.nameKm.trim(),
       categoryId: form.categoryId,
+      subCategory: form.subCategory.trim(),
       brandId: form.brandId,
       model: form.model.trim(),
       costPrice: costUsd,
@@ -159,17 +202,21 @@ export function ProductCreatePage() {
             <ArrowLeft className="h-4 w-4" />
           </Link>
           <div>
-            <h1 className="text-2xl font-bold text-slate-900 dark:text-white">{t.addProduct}</h1>
-            <p className="text-xs text-slate-500 dark:text-slate-400">Create a new product in the electronics catalog</p>
+            <h1 className="text-2xl font-bold text-slate-900 dark:text-white">
+              {isEdit ? 'Edit Product' : t.addProduct}
+            </h1>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              {isEdit ? 'Update product details in the electronics catalog' : 'Create a new product in the electronics catalog'}
+            </p>
           </div>
         </div>
         <div className="flex items-center gap-2">
           <Link to="/admin/products">
             <Button type="button" variant="outline">{t.cancel}</Button>
           </Link>
-          <Button type="submit" disabled={createMutation.isPending}>
+          <Button type="submit" disabled={saveMutation.isPending || (isEdit && loadingProduct)}>
             <Save className="h-4 w-4" />
-            {createMutation.isPending ? 'Saving...' : t.save}
+            {saveMutation.isPending ? 'Saving...' : t.save}
           </Button>
         </div>
       </div>
@@ -206,8 +253,34 @@ export function ProductCreatePage() {
             </div>
             <div>
               <label className={labelCls}>Brand *</label>
-              <select value={form.brandId} onChange={(e) => updateField('brandId', e.target.value)} className={inputCls}>
+              <select
+                value={form.brandId}
+                onChange={(e) => {
+                  const nextBrandId = e.target.value;
+                  const nextBrand = brands.find((b) => b.id === nextBrandId);
+                  const nextSeries = Array.isArray(nextBrand?.series) ? nextBrand.series : [];
+                  setForm((prev) => ({
+                    ...prev,
+                    brandId: nextBrandId,
+                    subCategory: nextSeries.includes(prev.subCategory) ? prev.subCategory : '',
+                  }));
+                }}
+                className={inputCls}
+              >
                 {brands.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+              </select>
+            </div>
+            <div>
+              <label className={labelCls}>Brand Series / Sub-Category</label>
+              <select
+                value={form.subCategory}
+                onChange={(e) => updateField('subCategory', e.target.value)}
+                className={inputCls}
+              >
+                <option value="">— Select Series / Sub-Category —</option>
+                {(brands.find((b) => b.id === form.brandId)?.series || []).map((s) => (
+                  <option key={s} value={s}>{s}</option>
+                ))}
               </select>
             </div>
           </div>

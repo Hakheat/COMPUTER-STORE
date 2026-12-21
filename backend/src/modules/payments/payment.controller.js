@@ -8,6 +8,62 @@ import { bakongAdapter } from '../../integrations/bakong/bakong.adapter.js';
 import { telegramAdapter } from '../../integrations/telegram/telegram.adapter.js';
 
 export const paymentController = {
+  async getSettings(_req, res) {
+    const db = getDatabase();
+    const doc = await db.findById('paymentSettings', 'default');
+    const data = doc || {
+      id: 'default',
+      khqrEnabled: true,
+      khqrAccountId: process.env.BAKONG_ACCOUNT_ID || '',
+      khqrMerchantName: process.env.BAKONG_MERCHANT_NAME || 'Electronics Store KH',
+      khqrMerchantCity: process.env.BAKONG_MERCHANT_CITY || 'Phnom Penh',
+      khqrApiUrl: process.env.BAKONG_API_URL || 'https://api-bakong.nbc.gov.kh',
+      khqrMerchantToken: process.env.BAKONG_MERCHANT_TOKEN || '',
+      khqrWebhookSecret: process.env.BAKONG_WEBHOOK_SECRET || '',
+      abaEnabled: false,
+      abaMode: 'sandbox',
+      abaMerchantId: '',
+      abaApiKey: '',
+      abaSecretKey: '',
+      abaApiUrl: 'https://checkout-sandbox.payway.com.kh/api/payment-gateway/v1/payments/purchase',
+      codEnabled: true,
+      bankTransferEnabled: true,
+    };
+    return sendSuccess(res, data);
+  },
+
+  async updateSettings(req, res) {
+    const db = getDatabase();
+    const existing = await db.findById('paymentSettings', 'default');
+    const payload = {
+      khqrEnabled: req.body.khqrEnabled ?? existing?.khqrEnabled ?? true,
+      khqrAccountId: String(req.body.khqrAccountId ?? existing?.khqrAccountId ?? '').trim(),
+      khqrMerchantName: String(req.body.khqrMerchantName ?? existing?.khqrMerchantName ?? '').trim(),
+      khqrMerchantCity: String(req.body.khqrMerchantCity ?? existing?.khqrMerchantCity ?? '').trim(),
+      khqrApiUrl: String(req.body.khqrApiUrl ?? existing?.khqrApiUrl ?? '').trim(),
+      khqrMerchantToken: String(req.body.khqrMerchantToken ?? existing?.khqrMerchantToken ?? '').trim(),
+      khqrWebhookSecret: String(req.body.khqrWebhookSecret ?? existing?.khqrWebhookSecret ?? '').trim(),
+      abaEnabled: req.body.abaEnabled ?? existing?.abaEnabled ?? false,
+      abaMode: req.body.abaMode ?? existing?.abaMode ?? 'sandbox',
+      abaMerchantId: String(req.body.abaMerchantId ?? existing?.abaMerchantId ?? '').trim(),
+      abaApiKey: String(req.body.abaApiKey ?? existing?.abaApiKey ?? '').trim(),
+      abaSecretKey: String(req.body.abaSecretKey ?? existing?.abaSecretKey ?? '').trim(),
+      abaApiUrl: String(req.body.abaApiUrl ?? existing?.abaApiUrl ?? '').trim(),
+      codEnabled: req.body.codEnabled ?? existing?.codEnabled ?? true,
+      bankTransferEnabled: req.body.bankTransferEnabled ?? existing?.bankTransferEnabled ?? true,
+    };
+    const saved = existing
+      ? await db.update('paymentSettings', 'default', payload)
+      : await db.insert('paymentSettings', { id: 'default', ...payload });
+    await logAudit({
+      userId: req.user?.id,
+      action: 'PAYMENT_SETTINGS_UPDATED',
+      module: 'payments',
+      entityId: 'default',
+    });
+    return sendSuccess(res, saved, 'Payment settings saved');
+  },
+
   async list(req, res) {
     const db = getDatabase();
     let payments = await db.findAll('payments');

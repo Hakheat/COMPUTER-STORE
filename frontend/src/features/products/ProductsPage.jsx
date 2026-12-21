@@ -1,8 +1,11 @@
 import React, { useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Plus,
+  Eye,
+  Edit3,
   Trash2,
   Search,
   Package,
@@ -10,6 +13,7 @@ import {
   AlertTriangle,
   XCircle,
   RotateCcw,
+  X,
 } from 'lucide-react';
 import { apiClient, getApiErrorMessage } from '../../services/api/client.js';
 import { useApp } from '../../contexts/AppContext.jsx';
@@ -22,6 +26,7 @@ export function ProductsPage() {
   const [categoryId, setCategoryId] = useState('');
   const [brandId, setBrandId] = useState('');
   const [status, setStatus] = useState('');
+  const [viewingProduct, setViewingProduct] = useState(null);
 
   const { data: categories = [] } = useQuery({
     queryKey: ['categories'],
@@ -241,13 +246,34 @@ export function ProductsPage() {
                         <Badge tone={p.status === 'active' ? 'green' : 'slate'}>{p.status}</Badge>
                       </td>
                       <td className="px-4 py-3 text-right">
-                        <button
-                          onClick={() => deleteMutation.mutate(p.id)}
-                          className="text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg p-1.5 transition"
-                          aria-label="Delete product"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </button>
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => setViewingProduct(p)}
+                            className="text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg p-1.5 transition"
+                            title="View Details"
+                            aria-label="View product details"
+                          >
+                            <Eye className="h-4 w-4" />
+                          </button>
+                          <Link
+                            to={`/admin/products/${p.id}/edit`}
+                            className="text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-950/40 rounded-lg p-1.5 transition"
+                            title="Edit Product"
+                            aria-label="Edit product"
+                          >
+                            <Edit3 className="h-4 w-4" />
+                          </Link>
+                          <button
+                            type="button"
+                            onClick={() => deleteMutation.mutate(p.id)}
+                            className="text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg p-1.5 transition"
+                            title="Delete Product"
+                            aria-label="Delete product"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -257,6 +283,138 @@ export function ProductsPage() {
           )}
         </Card>
       )}
+
+      {viewingProduct &&
+        createPortal(
+          <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
+            <div
+              className="fixed inset-0 bg-slate-900/55 backdrop-blur-md"
+              onClick={() => setViewingProduct(null)}
+            />
+            <Card className="relative z-10 w-full max-w-2xl max-h-[90vh] overflow-y-auto p-6 shadow-2xl animate-fade-in-up">
+              <div className="flex items-start justify-between gap-4 pb-4 border-b border-slate-100 dark:border-slate-800">
+                <div className="flex items-center gap-3.5 min-w-0">
+                  {viewingProduct.images?.[0] ? (
+                    <img
+                      src={viewingProduct.images[0]}
+                      alt={viewingProduct.name}
+                      className="h-14 w-14 rounded-xl object-cover border border-slate-200 dark:border-slate-700 shrink-0"
+                    />
+                  ) : (
+                    <div className="h-14 w-14 rounded-xl bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-400 shrink-0">
+                      <Package className="h-6 w-6" />
+                    </div>
+                  )}
+                  <div className="min-w-0">
+                    <h2 className="text-lg font-bold text-slate-900 dark:text-white truncate">
+                      {viewingProduct.name}
+                    </h2>
+                    {viewingProduct.nameKm && (
+                      <p className="text-xs text-slate-500 dark:text-slate-400 truncate">{viewingProduct.nameKm}</p>
+                    )}
+                    <p className="text-xs font-mono text-slate-400 mt-0.5">SKU: {viewingProduct.sku}</p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setViewingProduct(null)}
+                  className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-4 py-4 text-sm">
+                <div>
+                  <p className="text-xs text-slate-400">Category</p>
+                  <p className="font-semibold text-slate-900 dark:text-white">{viewingProduct.categoryName || '—'}</p>
+                </div>
+                <div>
+                  <p className="text-xs text-slate-400">Brand</p>
+                  <p className="font-semibold text-slate-900 dark:text-white">{viewingProduct.brandName || '—'}</p>
+                </div>
+                <div>
+                  <p className="text-xs text-slate-400">Model</p>
+                  <p className="font-semibold text-slate-900 dark:text-white">{viewingProduct.model || '—'}</p>
+                </div>
+                <div>
+                  <p className="text-xs text-slate-400">Selling Price</p>
+                  <p className="font-bold text-blue-600 dark:text-blue-400 tabular-nums">
+                    {formatMoney(viewingProduct.sellingPrice)}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-xs text-slate-400">Discount Price</p>
+                  <p className="font-semibold text-slate-900 dark:text-white tabular-nums">
+                    {viewingProduct.discountPrice ? formatMoney(viewingProduct.discountPrice) : '—'}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-xs text-slate-400">Cost Price</p>
+                  <p className="font-semibold text-slate-900 dark:text-white tabular-nums">
+                    {formatMoney(viewingProduct.costPrice)}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-xs text-slate-400">Available Stock</p>
+                  <p className="font-semibold text-slate-900 dark:text-white tabular-nums">
+                    {viewingProduct.availableStock}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-xs text-slate-400">Condition / Warranty</p>
+                  <p className="font-semibold text-slate-900 dark:text-white">
+                    {viewingProduct.condition} · {viewingProduct.warrantyMonths}m
+                  </p>
+                </div>
+                <div>
+                  <p className="text-xs text-slate-400">Status</p>
+                  <Badge tone={viewingProduct.status === 'active' ? 'green' : 'slate'}>
+                    {viewingProduct.status}
+                  </Badge>
+                </div>
+                {(viewingProduct.ram || viewingProduct.storage || viewingProduct.color) && (
+                  <>
+                    <div>
+                      <p className="text-xs text-slate-400">RAM</p>
+                      <p className="font-semibold text-slate-900 dark:text-white">{viewingProduct.ram || '—'}</p>
+                    </div>
+                    <div>
+                      <p className="text-xs text-slate-400">Storage</p>
+                      <p className="font-semibold text-slate-900 dark:text-white">{viewingProduct.storage || '—'}</p>
+                    </div>
+                    <div>
+                      <p className="text-xs text-slate-400">Color</p>
+                      <p className="font-semibold text-slate-900 dark:text-white">{viewingProduct.color || '—'}</p>
+                    </div>
+                  </>
+                )}
+              </div>
+
+              {viewingProduct.description && (
+                <div className="pt-3 border-t border-slate-100 dark:border-slate-800">
+                  <p className="text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1">Description</p>
+                  <p className="text-sm text-slate-700 dark:text-slate-300 whitespace-pre-line">
+                    {viewingProduct.description}
+                  </p>
+                </div>
+              )}
+
+              <div className="flex justify-end gap-2 pt-4 mt-4 border-t border-slate-100 dark:border-slate-800">
+                <Button type="button" variant="outline" onClick={() => setViewingProduct(null)}>
+                  {t.cancel || 'Close'}
+                </Button>
+                <Link to={`/admin/products/${viewingProduct.id}/edit`}>
+                  <Button type="button">
+                    <Edit3 className="h-4 w-4" />
+                    Edit Product
+                  </Button>
+                </Link>
+              </div>
+            </Card>
+          </div>,
+          document.body
+        )}
     </div>
   );
 }

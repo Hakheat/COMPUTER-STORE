@@ -12,8 +12,28 @@ const createPaymentSchema = z.object({
   method: z.enum([PAYMENT_METHODS.KHQR, PAYMENT_METHODS.COD, PAYMENT_METHODS.GATEWAY, PAYMENT_METHODS.CASH]),
 });
 
+const paymentSettingsSchema = z.object({
+  khqrEnabled: z.boolean().optional(),
+  khqrAccountId: z.string().max(120).optional(),
+  khqrMerchantName: z.string().max(120).optional(),
+  khqrMerchantCity: z.string().max(80).optional(),
+  khqrApiUrl: z.string().max(300).optional(),
+  khqrMerchantToken: z.string().max(500).optional(),
+  khqrWebhookSecret: z.string().max(250).optional(),
+  abaEnabled: z.boolean().optional(),
+  abaMode: z.enum(['sandbox', 'production']).optional(),
+  abaMerchantId: z.string().max(120).optional(),
+  abaApiKey: z.string().max(500).optional(),
+  abaSecretKey: z.string().max(500).optional(),
+  abaApiUrl: z.string().max(300).optional(),
+  codEnabled: z.boolean().optional(),
+  bankTransferEnabled: z.boolean().optional(),
+});
+
 const router = Router();
 
+router.get('/settings', authenticate, requirePermission(PERMISSIONS.PAYMENTS_VIEW), asyncHandler(paymentController.getSettings));
+router.put('/settings', authenticate, requirePermission(PERMISSIONS.SETTINGS_MANAGE), validate(paymentSettingsSchema), asyncHandler(paymentController.updateSettings));
 router.get('/', authenticate, requirePermission(PERMISSIONS.PAYMENTS_VIEW), asyncHandler(paymentController.list));
 router.post('/', authenticate, validate(createPaymentSchema), asyncHandler(paymentController.create));
 router.post('/:id/verify', authenticate, requirePermission(PERMISSIONS.PAYMENTS_VERIFY), asyncHandler(paymentController.verify));

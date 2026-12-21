@@ -8,10 +8,26 @@ export const STORE = {
   /* ---------- Hero banner images (put your image path or Cloudinary URL in `img`) ---------- */
   autoplayMs: 5000,
   hero: [
-    { title: 'Banner 1', img: '', href: '' },
-    { title: 'Banner 2', img: '', href: '' },
-    { title: 'Banner 3', img: '', href: '' },
-    { title: 'Banner 4', img: '', href: '' },
+    {
+      title: 'Gaming PC & RGB Setup',
+      img: 'https://images.unsplash.com/photo-1696710257827-75e2e5954059?fm=jpg&q=80&w=1600&auto=format&fit=crop',
+      href: '',
+    },
+    {
+      title: 'MacBook & Pro Workspace',
+      img: 'https://images.unsplash.com/photo-1499951360447-b19be8fe80f5?auto=format&fit=crop&w=1600&q=80',
+      href: '',
+    },
+    {
+      title: 'Dual-Monitor Gaming Rig',
+      img: 'https://images.unsplash.com/photo-1598550476439-6847785fcea6?auto=format&fit=crop&w=1600&q=80',
+      href: '',
+    },
+    {
+      title: 'Modern Multi-Screen Setup',
+      img: 'https://images.unsplash.com/photo-1779452525134-bb7c08326179?fm=jpg&q=80&w=1600&auto=format&fit=crop',
+      href: '',
+    },
   ],
 
   defaultBrand: 'ASUS',

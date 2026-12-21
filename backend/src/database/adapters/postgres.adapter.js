@@ -20,6 +20,8 @@ const INVALIDATE_COLLECTIONS = new Set([
   'heroSlides',
   'socialLinks',
   'siteBranding',
+  'siteContact',
+  'paymentSettings',
 ]);
 
 function invalidateIfHot(collection) {
@@ -29,7 +31,7 @@ function invalidateIfHot(collection) {
     if (collection === 'products' || collection === 'inventory' || collection === 'orders' || collection === 'telegramConfig') {
       cacheService.invalidatePrefix('bot:');
     }
-    if (collection === 'heroSlides' || collection === 'socialLinks' || collection === 'siteBranding' || collection === 'categories' || collection === 'brands') {
+    if (collection === 'heroSlides' || collection === 'socialLinks' || collection === 'siteBranding' || collection === 'siteContact' || collection === 'categories' || collection === 'brands') {
       cacheService.invalidatePrefix('web:');
     }
   }

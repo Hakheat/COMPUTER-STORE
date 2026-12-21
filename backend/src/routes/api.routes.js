@@ -62,11 +62,29 @@ api.use('/categories', createCrudRouter({
   moduleName: 'categories',
   searchFields: ['name', 'nameKm', 'slug', 'description'],
   publicRead: true,
-  beforeCreate: async (body) => ({
-    ...body,
-    slug: (body.slug || body.name || '').trim().toLowerCase().replace(/\s+/g, '-'),
-    status: body.status || 'active',
-  }),
+  beforeCreate: async (body) => {
+    await cacheService.invalidatePrefix('web:');
+    return {
+      ...body,
+      slug: (body.slug || body.name || '').trim().toLowerCase().replace(/\s+/g, '-'),
+      subCategories: Array.isArray(body.subCategories)
+        ? body.subCategories.map((s) => String(s).trim()).filter(Boolean)
+        : [],
+      status: body.status || 'active',
+    };
+  },
+  beforeUpdate: async (body) => {
+    await cacheService.invalidatePrefix('web:');
+    if (body.subCategories !== undefined) {
+      return {
+        ...body,
+        subCategories: Array.isArray(body.subCategories)
+          ? body.subCategories.map((s) => String(s).trim()).filter(Boolean)
+          : [],
+      };
+    }
+    return body;
+  },
   permissions: { create: PERMISSIONS.PRODUCTS_CREATE, update: PERMISSIONS.PRODUCTS_UPDATE, delete: PERMISSIONS.PRODUCTS_DELETE },
 }));
 
@@ -75,11 +93,29 @@ api.use('/brands', createCrudRouter({
   moduleName: 'brands',
   searchFields: ['name', 'slug', 'country'],
   publicRead: true,
-  beforeCreate: async (body) => ({
-    ...body,
-    slug: (body.slug || body.name || '').trim().toLowerCase().replace(/\s+/g, '-'),
-    status: body.status || 'active',
-  }),
+  beforeCreate: async (body) => {
+    await cacheService.invalidatePrefix('web:');
+    return {
+      ...body,
+      slug: (body.slug || body.name || '').trim().toLowerCase().replace(/\s+/g, '-'),
+      series: Array.isArray(body.series)
+        ? body.series.map((s) => String(s).trim()).filter(Boolean)
+        : [],
+      status: body.status || 'active',
+    };
+  },
+  beforeUpdate: async (body) => {
+    await cacheService.invalidatePrefix('web:');
+    if (body.series !== undefined) {
+      return {
+        ...body,
+        series: Array.isArray(body.series)
+          ? body.series.map((s) => String(s).trim()).filter(Boolean)
+          : [],
+      };
+    }
+    return body;
+  },
   permissions: { create: PERMISSIONS.PRODUCTS_CREATE, update: PERMISSIONS.PRODUCTS_UPDATE, delete: PERMISSIONS.PRODUCTS_DELETE },
 }));
 

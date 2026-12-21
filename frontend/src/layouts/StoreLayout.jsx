@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Link, Outlet, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, Outlet, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { ShoppingCart, Sun, Moon } from 'lucide-react';
 import { apiClient } from '../services/api/client.js';
@@ -42,6 +42,7 @@ function highlightMatch(text, query) {
 export function StoreLayout() {
   const { lang, dark, setDark, cart } = useApp();
   const navigate = useNavigate();
+  const location = useLocation();
   const [searchParams] = useSearchParams();
 
   const urlSearch = searchParams.get('search') || '';
@@ -97,15 +98,16 @@ export function StoreLayout() {
   }, [siteName, siteSubtitle]);
 
   const navItems = useMemo(() => {
+    const activeCats = (categories || []).filter((cat) => cat.status !== 'inactive');
     const items = [
       { key: 'all', id: '', label: lang === 'km' ? 'ផលិតផលទាំងអស់' : 'All Products', type: 'category' },
-      ...categories.map((cat) => ({
+      ...activeCats.map((cat) => ({
         key: cat.id,
         id: cat.id,
         label: lang === 'km' && cat.nameKm ? cat.nameKm : cat.name,
         type: 'category',
       })),
-      { key: 'contact', id: '__contact__', label: lang === 'km' ? 'ទំនាក់ទំនង' : 'Contact Us', type: 'link', href: 'https://t.me/computer01_bot' },
+      { key: 'contact', id: '__contact__', label: lang === 'km' ? 'ទំនាក់ទំនង' : 'Contact Us', type: 'route', to: '/contact' },
     ];
     return items;
   }, [categories, lang]);
@@ -205,6 +207,7 @@ export function StoreLayout() {
   });
 
   function getActiveKey() {
+    if (location.pathname === '/contact') return 'contact';
     if (!activeCategory) return 'all';
     return activeCategory;
   }
@@ -232,7 +235,7 @@ export function StoreLayout() {
       document.fonts.ready.then(() => moveInk(getActiveKey(), false));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeCategory, navItems.length]);
+  }, [activeCategory, location.pathname, navItems.length]);
 
   function submitSearch(value) {
     const q = (value ?? searchInput).trim();
@@ -449,7 +452,30 @@ export function StoreLayout() {
               }}
             >
               {navItems.map((item) => {
-                const isActive = item.type === 'category' && getActiveKey() === item.key;
+                const isActive = getActiveKey() === item.key;
+                if (item.type === 'route') {
+                  return (
+                    <li key={item.key}>
+                      <Link
+                        ref={(el) => {
+                          if (el) itemRefs.current[item.key] = el;
+                        }}
+                        to={item.to}
+                        className={isActive ? 'active' : ''}
+                        aria-current={isActive ? 'page' : undefined}
+                        onPointerEnter={() => {
+                          clearTimeout(inkTimerRef.current);
+                          moveInk(item.key);
+                        }}
+                        onFocus={() => moveInk(item.key)}
+                        onClick={() => setMenuOpen(false)}
+                      >
+                        {item.label}
+                      </Link>
+                    </li>
+                  );
+                }
+
                 if (item.type === 'link') {
                   return (
                     <li key={item.key}>

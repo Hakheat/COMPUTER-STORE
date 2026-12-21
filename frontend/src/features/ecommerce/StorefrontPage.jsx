@@ -47,8 +47,9 @@ function LaptopSvg({ tone, idKey }) {
 export function StorefrontPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const urlSearch = searchParams.get('search') || '';
+  const urlCategoryId = searchParams.get('categoryId') || '';
 
-  const [brand, setBrand] = useState(STORE.defaultBrand);
+  const [brand, setBrand] = useState(null);
   const [series, setSeries] = useState(null);
   const [query, setQuery] = useState(urlSearch);
   const [slideIdx, setSlideIdx] = useState(0);
@@ -72,6 +73,53 @@ export function StorefrontPage() {
     staleTime: 30_000,
   });
 
+  const { data: apiCategories = [] } = useQuery({
+    queryKey: ['public-categories'],
+    queryFn: async () => (await apiClient.get('/ecommerce/categories')).data.data || [],
+    staleTime: 60_000,
+  });
+
+  const { data: apiBrands = [] } = useQuery({
+    queryKey: ['public-brands'],
+    queryFn: async () => (await apiClient.get('/ecommerce/brands')).data.data || [],
+    staleTime: 60_000,
+  });
+
+  const { data: apiCatalog = [] } = useQuery({
+    queryKey: ['public-catalog'],
+    queryFn: async () => (await apiClient.get('/ecommerce/catalog', { params: { limit: 200 } })).data.data || [],
+    staleTime: 30_000,
+  });
+
+  const activeBrands = useMemo(
+    () => (apiBrands || []).filter((b) => b.status !== 'inactive'),
+    [apiBrands]
+  );
+
+  const brandNames = useMemo(() => {
+    if (activeBrands.length > 0) return activeBrands.map((b) => b.name);
+    return STORE.brands;
+  }, [activeBrands]);
+
+  const brandById = useMemo(() => {
+    const map = new Map();
+    activeBrands.forEach((b) => map.set(b.id, b));
+    return map;
+  }, [activeBrands]);
+
+  const categoryById = useMemo(() => {
+    const map = new Map();
+    (apiCategories || []).forEach((c) => map.set(c.id, c));
+    return map;
+  }, [apiCategories]);
+
+  useEffect(() => {
+    if (brand && !brandNames.some((b) => b.toLowerCase() === brand.toLowerCase())) {
+      setBrand(null);
+      setSeries(null);
+    }
+  }, [brand, brandNames]);
+
   const slides = useMemo(() => {
     if (apiSlides.length > 0) {
       return apiSlides.map((s) => ({
@@ -86,6 +134,10 @@ export function StorefrontPage() {
   useEffect(() => {
     if (slideIdx >= slides.length) setSlideIdx(0);
   }, [slides.length, slideIdx]);
+
+  useEffect(() => {
+    setSeries(null);
+  }, [urlCategoryId]);
 
   /* ---------- Sync URL ?search= ---------- */
   useEffect(() => {
@@ -156,9 +208,64 @@ export function StorefrontPage() {
   }, [brand, series, query]);
 
   /* ---------- Filtered Products ---------- */
+  const catalogProducts = useMemo(() => {
+    if (apiCatalog.length > 0) {
+      const tones = ['blue', 'red', 'violet', 'green'];
+      return apiCatalog.map((p, i) => {
+        const bObj = brandById.get(p.brandId);
+        const brandLabel = bObj?.name || '';
+        const specsObj = p.specs && typeof p.specs === 'object' ? p.specs : {};
+        return {
+          id: p.id,
+          categoryId: p.categoryId || '',
+          subCategory: p.subCategory || '',
+          brandId: p.brandId || '',
+          brands: brandLabel ? [brandLabel] : [],
+          series: Array.isArray(p.tags) ? p.tags : [],
+          logo: (brandLabel || 'TECH').toUpperCase(),
+          sub: p.condition ? String(p.condition).toUpperCase() : 'NEW',
+          name: p.name,
+          model: p.model || p.sku || p.name,
+          old: p.originalPrice && p.originalPrice > p.price ? p.originalPrice : null,
+          price: p.price,
+          badge: p.featured ? 'vip' : 'default',
+          tone: tones[i % tones.length],
+          img: Array.isArray(p.images) && p.images[0] ? p.images[0] : '',
+          description: String(p.description || '').trim(),
+          specs: {
+            cpu: specsObj.cpu || specsObj.processor || '',
+            ram: p.ram || specsObj.ram || '',
+            ssd: p.storage || specsObj.ssd || specsObj.storage || '',
+            display: specsObj.display || specsObj.screen || '',
+            gpu: specsObj.gpu || specsObj.graphics || '',
+            os: specsObj.os || '',
+            extra: specsObj.extra || '',
+            code: p.sku || '',
+          },
+          free: Array.isArray(specsObj.free) ? specsObj.free : [],
+        };
+      });
+    }
+    return PRODUCTS;
+  }, [apiCatalog, brandById]);
+
   const filteredProducts = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return PRODUCTS.filter((p) => {
+    const activeCat = urlCategoryId ? categoryById.get(urlCategoryId) : null;
+
+    return catalogProducts.filter((p) => {
+      if (urlCategoryId) {
+        if (p.categoryId) {
+          if (p.categoryId !== urlCategoryId) return false;
+        } else if (activeCat) {
+          const catText = `${activeCat.name || ''} ${activeCat.slug || ''}`.toLowerCase();
+          const prodText = `${p.name} ${p.sub} ${p.brands.join(' ')}`.toLowerCase();
+          if (catText.includes('phone') && !prodText.includes('phone')) return false;
+          if (catText.includes('monitor') && !prodText.includes('monitor')) return false;
+          if (catText.includes('accessor') && !prodText.includes('accessor')) return false;
+        }
+      }
+
       if (q) {
         return [
           p.name,
@@ -173,15 +280,44 @@ export function StorefrontPage() {
           .toLowerCase()
           .includes(q);
       }
-      if (brand && !p.brands.includes(brand)) return false;
-      if (series && !p.series.includes(series)) return false;
+
+      if (brand) {
+        const bLower = brand.toLowerCase();
+        const matchesBrand =
+          p.brands.some((b) => b.toLowerCase() === bLower) ||
+          p.name.toLowerCase().includes(bLower) ||
+          p.logo.toLowerCase() === bLower;
+        if (!matchesBrand) return false;
+      }
+
+      if (series) {
+        const sLower = series.toLowerCase();
+        const matchesSeries =
+          (p.subCategory && p.subCategory.toLowerCase() === sLower) ||
+          p.series.some((s) => s.toLowerCase() === sLower) ||
+          p.name.toLowerCase().includes(sLower) ||
+          p.model.toLowerCase().includes(sLower);
+        if (!matchesSeries) return false;
+      }
+
       return true;
     });
-  }, [brand, series, query]);
+  }, [catalogProducts, urlCategoryId, categoryById, brand, series, query]);
 
-  const activeSeriesList = brand && !query ? STORE.series[brand] || [] : [];
+  const activeSeriesList = useMemo(() => {
+    if (!brand || query) return [];
+    const matchedBrand = activeBrands.find((b) => b.name.toLowerCase() === brand.toLowerCase());
+    if (matchedBrand && Array.isArray(matchedBrand.series) && matchedBrand.series.length > 0) {
+      return matchedBrand.series;
+    }
+    const fallbackKey = Object.keys(STORE.series).find((k) => k.toLowerCase() === brand.toLowerCase());
+    return fallbackKey ? STORE.series[fallbackKey] : [];
+  }, [brand, query, activeBrands]);
 
-  const metaBits = query ? [`Results for “${query}”`] : [brand, series].filter(Boolean);
+  const activeCategoryName = urlCategoryId ? categoryById.get(urlCategoryId)?.name : '';
+  const metaBits = query
+    ? [`Results for “${query}”`]
+    : [activeCategoryName, brand, series].filter(Boolean);
   const metaText =
     `${filteredProducts.length} product${filteredProducts.length === 1 ? '' : 's'}` +
     (metaBits.length ? `  ·  ${metaBits.join(' › ')}` : '');
@@ -202,9 +338,10 @@ export function StorefrontPage() {
     setBrand(null);
     setSeries(null);
     setQuery('');
-    if (urlSearch) {
+    if (urlSearch || urlCategoryId) {
       const next = new URLSearchParams(searchParams);
       next.delete('search');
+      next.delete('categoryId');
       setSearchParams(next);
     }
   }
@@ -374,7 +511,7 @@ export function StorefrontPage() {
       >
         <div className="cc-wrap">
           <div className="cc-brands" role="group" aria-label="Brands">
-            {STORE.brands.map((b) => (
+            {brandNames.map((b) => (
               <button
                 key={b}
                 type="button"
@@ -418,7 +555,7 @@ export function StorefrontPage() {
         <section className="cc-products" ref={productsRef} aria-label="Products">
           <div className="cc-pmeta">
             <span>{metaText}</span>
-            {(brand || series || query) && (
+            {(urlCategoryId || brand || series || query) && (
               <button type="button" className="cc-pclear" onClick={handleClearFilters}>
                 Clear filters ✕
               </button>
@@ -427,9 +564,24 @@ export function StorefrontPage() {
 
           {filteredProducts.length > 0 ? (
             <div className="cc-pgrid">
-              {filteredProducts.map((p, idx) => (
+              {filteredProducts.map((p, idx) => {
+                const specRows = [
+                  p.specs?.cpu ? { key: 'cpu', label: 'CPU', value: p.specs.cpu, cls: 'cpu' } : null,
+                  p.specs?.ram ? { key: 'ram', label: 'RAM', value: p.specs.ram, bold: true } : null,
+                  p.specs?.ssd ? { key: 'ssd', label: 'SSD', value: p.specs.ssd } : null,
+                  p.specs?.display ? { key: 'display', label: 'Display', value: p.specs.display } : null,
+                  p.specs?.gpu ? { key: 'gpu', label: 'GPU', value: p.specs.gpu } : null,
+                  p.specs?.os ? { key: 'os', label: 'OS', value: p.specs.os } : null,
+                  p.specs?.extra ? { key: 'extra', label: '', value: p.specs.extra } : null,
+                  p.specs?.code ? { key: 'code', label: 'Code', value: p.specs.code } : null,
+                ].filter(Boolean);
+                const freeList = Array.isArray(p.free) ? p.free.filter(Boolean) : [];
+                const hasDescription = Boolean(p.description);
+                const hasSpecs = specRows.length > 0 || freeList.length > 0;
+
+                return (
                 <article
-                  key={p.specs.code}
+                  key={p.id || p.specs?.code || idx}
                   className="cc-pc"
                   tabIndex={0}
                   style={{ '--d': idx % 12 }}
@@ -442,7 +594,7 @@ export function StorefrontPage() {
                   {p.img ? (
                     <img className="cc-pc-img" src={p.img} alt={p.name} loading="lazy" />
                   ) : (
-                    <LaptopSvg tone={p.tone} idKey={p.specs.code} />
+                    <LaptopSvg tone={p.tone} idKey={p.id || p.specs?.code || idx} />
                   )}
 
                   {p.badge ? (
@@ -461,32 +613,42 @@ export function StorefrontPage() {
                   </h3>
 
                   <div className="cc-price">
-                    <s>{money(p.old)}</s>
+                    {p.old && p.old > p.price ? <s>{money(p.old)}</s> : null}
                     <b>{money(p.price)}</b>
                   </div>
 
-                  <ul className="cc-specs">
-                    <li>
-                      - CPU : <b className="cpu">{p.specs.cpu}</b>
-                    </li>
-                    <li>
-                      - RAM : <b>{p.specs.ram}</b>
-                    </li>
-                    <li>- SSD : {p.specs.ssd}</li>
-                    <li>- Display : {p.specs.display}</li>
-                    <li>- GPU : {p.specs.gpu}</li>
-                    <li>- OS : {p.specs.os}</li>
-                    <li>- {p.specs.extra}</li>
-                    <li>- Code : {p.specs.code}</li>
-                    <li className="sep" aria-hidden="true">
-                      ------------------------
-                    </li>
-                    {p.free.map((f) => (
-                      <li key={f}>- Free : {f}</li>
-                    ))}
-                  </ul>
+                  {(hasDescription || hasSpecs) && (
+                    <div className="flex-1 space-y-2">
+                      {hasDescription && <p className="cc-desc">{p.description}</p>}
+                      {hasSpecs && (
+                        <ul className="cc-specs">
+                          {specRows.map((row) => (
+                            <li key={row.key}>
+                              {row.label ? `- ${row.label} : ` : '- '}
+                              {row.cls ? (
+                                <b className={row.cls}>{row.value}</b>
+                              ) : row.bold ? (
+                                <b>{row.value}</b>
+                              ) : (
+                                row.value
+                              )}
+                            </li>
+                          ))}
+                          {freeList.length > 0 && specRows.length > 0 && (
+                            <li className="sep" aria-hidden="true">
+                              ------------------------
+                            </li>
+                          )}
+                          {freeList.map((f) => (
+                            <li key={f}>- Free : {f}</li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  )}
                 </article>
-              ))}
+                );
+              })}
             </div>
           ) : (
             <div className="cc-pempty">

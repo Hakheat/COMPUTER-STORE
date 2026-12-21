@@ -1,40 +1,70 @@
 import React, { useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Tags, CheckCircle2, Plus, Trash2, Search, RotateCcw, X } from 'lucide-react';
+import { Tags, CheckCircle2, Plus, Edit3, Trash2, Search, RotateCcw, X } from 'lucide-react';
 import { apiClient, getApiErrorMessage } from '../../services/api/client.js';
 import { useApp } from '../../contexts/AppContext.jsx';
 import { Badge, Button, Card, EmptyState, ErrorState, LoadingState } from '../../components/ui/index.jsx';
+
+const EMPTY_FORM = { name: '', nameKm: '', slug: '', description: '', status: 'active' };
 
 export function CategoriesPage() {
   const { t, lang } = useApp();
   const qc = useQueryClient();
   const [search, setSearch] = useState('');
-  const [showCreate, setShowCreate] = useState(false);
+  const [showModal, setShowModal] = useState(false);
+  const [editing, setEditing] = useState(null);
   const [errorMsg, setErrorMsg] = useState('');
-  const [form, setForm] = useState({ name: '', nameKm: '', slug: '', description: '', status: 'active' });
+  const [form, setForm] = useState(EMPTY_FORM);
 
   const { data: categories = [], isLoading, error } = useQuery({
     queryKey: ['categories'],
     queryFn: async () => (await apiClient.get('/categories', { params: { limit: 200 } })).data.data,
   });
 
-  const createMutation = useMutation({
-    mutationFn: (payload) => apiClient.post('/categories', payload),
+  const invalidate = () => {
+    qc.invalidateQueries({ queryKey: ['categories'] });
+    qc.invalidateQueries({ queryKey: ['public-categories'] });
+  };
+
+  const saveMutation = useMutation({
+    mutationFn: (payload) =>
+      editing?.id ? apiClient.patch(`/categories/${editing.id}`, payload) : apiClient.post('/categories', payload),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['categories'] });
-      setShowCreate(false);
+      invalidate();
+      setShowModal(false);
+      setEditing(null);
       setErrorMsg('');
-      setForm({ name: '', nameKm: '', slug: '', description: '', status: 'active' });
+      setForm(EMPTY_FORM);
     },
     onError: (err) => setErrorMsg(getApiErrorMessage(err)),
   });
 
   const deleteMutation = useMutation({
     mutationFn: (id) => apiClient.delete(`/categories/${id}`),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['categories'] }),
+    onSuccess: () => invalidate(),
     onError: (err) => setErrorMsg(getApiErrorMessage(err)),
   });
+
+  function openCreate() {
+    setEditing(null);
+    setForm(EMPTY_FORM);
+    setErrorMsg('');
+    setShowModal(true);
+  }
+
+  function openEdit(c) {
+    setEditing(c);
+    setForm({
+      name: c.name || '',
+      nameKm: c.nameKm || '',
+      slug: c.slug || '',
+      description: c.description || '',
+      status: c.status || 'active',
+    });
+    setErrorMsg('');
+    setShowModal(true);
+  }
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -46,7 +76,7 @@ export function CategoriesPage() {
 
   const statCards = [
     { label: 'Total Categories', value: categories.length, sub: 'Product groups', icon: Tags, tone: 'bg-blue-50 text-blue-600 dark:bg-blue-950/60 dark:text-blue-400' },
-    { label: 'Active Categories', value: categories.filter((c) => c.status === 'active').length, sub: 'Visible on store & POS', icon: CheckCircle2, tone: 'bg-emerald-50 text-emerald-600 dark:bg-emerald-950/60 dark:text-emerald-400' },
+    { label: 'Active Categories', value: categories.filter((c) => c.status === 'active').length, sub: 'Visible on store navbar & POS', icon: CheckCircle2, tone: 'bg-emerald-50 text-emerald-600 dark:bg-emerald-950/60 dark:text-emerald-400' },
   ];
 
   return (
@@ -55,10 +85,10 @@ export function CategoriesPage() {
         <div>
           <h1 className="text-2xl font-bold text-slate-900 dark:text-white">{t.productCategories || 'Product Categories'}</h1>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            Organize electronics products into searchable categories
+            Organize electronics products &amp; storefront top navigation categories
           </p>
         </div>
-        <Button onClick={() => setShowCreate((v) => !v)}>
+        <Button onClick={openCreate}>
           <Plus className="h-4 w-4" />
           Add Category
         </Button>
@@ -82,56 +112,45 @@ export function CategoriesPage() {
         })}
       </div>
 
-      {showCreate &&
+      {showModal &&
         createPortal(
           <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
-            <div
-              className="fixed inset-0 bg-slate-900/55 backdrop-blur-md"
-              onClick={() => setShowCreate(false)}
-              aria-hidden="true"
-            />
-            <Card className="relative z-10 w-full max-w-lg p-6 animate-fade-in-up shadow-2xl">
-              <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3 mb-4">
-                <div>
-                  <h2 className="text-base font-bold text-slate-900 dark:text-white">Create New Category</h2>
-                  <p className="text-xs text-slate-400">Add a new product category to your catalog</p>
-                </div>
+            <div className="fixed inset-0 bg-slate-900/55 backdrop-blur-md" onClick={() => setShowModal(false)} />
+            <Card className="relative z-10 w-full max-w-lg p-6 shadow-2xl animate-fade-in-up">
+              <div className="flex items-center justify-between mb-4">
+                <h2 className="text-lg font-bold text-slate-900 dark:text-white">
+                  {editing ? 'Edit Category' : 'New Product Category'}
+                </h2>
                 <button
                   type="button"
-                  onClick={() => setShowCreate(false)}
-                  className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-700"
-                  aria-label="Close"
+                  onClick={() => setShowModal(false)}
+                  className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
                 >
                   <X className="h-4 w-4" />
                 </button>
               </div>
-
               {errorMsg && <div className="mb-3"><ErrorState message={errorMsg} /></div>}
-
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
-                  createMutation.mutate({
-                    ...form,
-                    slug: form.slug.trim() || form.name.trim().toLowerCase().replace(/\s+/g, '-'),
-                  });
+                  saveMutation.mutate(form);
                 }}
                 className="space-y-4"
               >
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">Category Name (EN) *</label>
-                    <input required placeholder="e.g. Tablets" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-transparent px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/40" />
+                    <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">Name (English) *</label>
+                    <input required placeholder="e.g. Laptops" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-transparent px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/40" />
                   </div>
                   <div>
-                    <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">ឈ្មោះប្រភេទ (KM)</label>
-                    <input placeholder="ថេប្លេត" value={form.nameKm} onChange={(e) => setForm({ ...form, nameKm: e.target.value })} className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-transparent px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/40" />
+                    <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">Name (Khmer)</label>
+                    <input placeholder="e.g. កុំព្យូទ័រយួរដៃ" value={form.nameKm} onChange={(e) => setForm({ ...form, nameKm: e.target.value })} className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-transparent px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/40" />
                   </div>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">Slug</label>
-                    <input placeholder="tablets" value={form.slug} onChange={(e) => setForm({ ...form, slug: e.target.value })} className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-transparent px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/40" />
+                    <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">Slug (optional)</label>
+                    <input placeholder="auto-generated if empty" value={form.slug} onChange={(e) => setForm({ ...form, slug: e.target.value })} className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-transparent px-3 py-2 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-blue-500/40" />
                   </div>
                   <div>
                     <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">Status</label>
@@ -146,9 +165,9 @@ export function CategoriesPage() {
                   <textarea rows={2} placeholder="Short description..." value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-transparent px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/40" />
                 </div>
                 <div className="flex justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-                  <Button type="button" variant="outline" onClick={() => setShowCreate(false)}>{t.cancel}</Button>
-                  <Button type="submit" disabled={createMutation.isPending}>
-                    {createMutation.isPending ? 'Saving...' : t.save}
+                  <Button type="button" variant="outline" onClick={() => setShowModal(false)}>{t.cancel}</Button>
+                  <Button type="submit" disabled={saveMutation.isPending}>
+                    {saveMutation.isPending ? 'Saving...' : t.save}
                   </Button>
                 </div>
               </form>
@@ -180,7 +199,7 @@ export function CategoriesPage() {
         </div>
       </Card>
 
-      {errorMsg && <ErrorState message={errorMsg} />}
+      {errorMsg && !showModal && <ErrorState message={errorMsg} />}
       {isLoading && <LoadingState label={t.loading} />}
       {error && <ErrorState message={getApiErrorMessage(error)} />}
 
@@ -213,13 +232,22 @@ export function CategoriesPage() {
                       <td className="px-4 py-3.5 text-slate-500 dark:text-slate-400">{c.description || '—'}</td>
                       <td className="px-4 py-3.5"><Badge tone={c.status === 'active' ? 'green' : 'slate'}>{c.status}</Badge></td>
                       <td className="px-4 py-3.5 text-right">
-                        <button
-                          onClick={() => deleteMutation.mutate(c.id)}
-                          className="text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg p-1.5"
-                          aria-label="Delete category"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </button>
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            onClick={() => openEdit(c)}
+                            className="text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-950/40 rounded-lg p-1.5"
+                            aria-label="Edit category"
+                          >
+                            <Edit3 className="h-4 w-4" />
+                          </button>
+                          <button
+                            onClick={() => deleteMutation.mutate(c.id)}
+                            className="text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg p-1.5"
+                            aria-label="Delete category"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   ))}
