@@ -1,0 +1,120 @@
+import { getDatabase } from '../../database/index.js';
+import { appConfig } from '../../config/app.config.js';
+import { ORDER_STATUS, PAYMENT_METHODS, PAYMENT_STATUS } from '../../common/constants/index.js';
+import { ConflictError, NotFoundError } from '../../common/exceptions/app.error.js';
+import { convertUsdToKhr, nowIso, paginate, sendSuccess } from '../../common/helpers/response.helper.js';
+import { logAudit } from '../../middleware/audit.middleware.js';
+import { bakongAdapter } from '../../integrations/bakong/bakong.adapter.js';
+import { telegramAdapter } from '../../integrations/telegram/telegram.adapter.js';
+
+export const paymentController = {
+  async list(req, res) {
+    const db = getDatabase();
+    let payments = await db.findAll('payments');
+    const search = String(req.query.search || '').trim().toLowerCase();
+    if (search) {
+      payments = payments.filter((p) =>
+        `${p.reference} ${p.orderId} ${p.method} ${p.mode || ''}`.toLowerCase().includes(search)
+      );
+    }
+    if (req.query.method) payments = payments.filter((p) => p.method === req.query.method);
+    if (req.query.status) payments = payments.filter((p) => p.status === req.query.status);
+    if (req.query.orderId) payments = payments.filter((p) => p.orderId === req.query.orderId);
+    payments.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+    const { items, meta } = paginate(payments, req.query);
+    return sendSuccess(res, items, 'OK', 200, meta);
+  },
+
+  async create(req, res) {
+    const db = getDatabase();
+    const order = await db.findById('orders', req.body.orderId);
+    if (!order) throw new NotFoundError('Order not found');
+
+    let khqr = null;
+    if (req.body.method === PAYMENT_METHODS.KHQR) {
+      khqr = await bakongAdapter.generateKhqrPayment({
+        orderNumber: order.orderNumber,
+        amountUsd: order.totalUsd,
+      });
+    }
+
+    const payment = await db.insert('payments', {
+      orderId: order.id,
+      method: req.body.method,
+      amountUsd: order.totalUsd,
+      amountKhr: convertUsdToKhr(order.totalUsd, appConfig.khrExchangeRate),
+      reference: khqr?.reference || `PAY-${Date.now().toString().slice(-6)}`,
+      qrPayload: khqr?.qrPayload || null,
+      mode: khqr?.mode || 'manual',
+      status: PAYMENT_STATUS.PENDING,
+    });
+
+    return sendSuccess(res, payment, 'Payment initiated', 201);
+  },
+
+  async verify(req, res) {
+    const db = getDatabase();
+    const result = await db.withTransaction(async (txDb) => {
+      const payment = await txDb.findById('payments', req.params.id);
+      if (!payment) throw new NotFoundError('Payment not found');
+      if (payment.status === PAYMENT_STATUS.VERIFIED) {
+        throw new ConflictError('Payment has already been verified (duplicate confirmation blocked)');
+      }
+
+      const verification =
+        payment.method === PAYMENT_METHODS.KHQR
+          ? await bakongAdapter.verifyTransaction({ reference: payment.reference })
+          : { verified: true, mode: 'manual-staff', verifiedAt: nowIso() };
+
+      if (!verification.verified) return { payment, verified: false, verification };
+
+      const updated = await txDb.update('payments', payment.id, {
+        status: PAYMENT_STATUS.VERIFIED,
+        verifiedBy: req.user.id,
+        verifiedAt: verification.verifiedAt || nowIso(),
+        mode: verification.mode,
+      });
+
+      const order = await txDb.findById('orders', payment.orderId);
+      if (order) {
+        await txDb.update('orders', order.id, {
+          paymentStatus: PAYMENT_STATUS.VERIFIED,
+          status: order.status === ORDER_STATUS.PENDING ? ORDER_STATUS.CONFIRMED : order.status,
+        });
+      }
+
+      await telegramAdapter.sendMessage({
+        eventType: 'payment_confirmed',
+        text: `[Payment Verified] Ref: ${payment.reference} - $${payment.amountUsd.toFixed(2)}`,
+      });
+
+      return { payment: updated, verified: true, verification };
+    });
+
+    await logAudit({ req, action: 'payments.verify', module: 'payments', entityId: req.params.id });
+    return sendSuccess(res, result, result.verified ? 'Payment verified' : 'Payment not yet confirmed');
+  },
+
+  async refund(req, res) {
+    const db = getDatabase();
+    const updated = await db.withTransaction(async (txDb) => {
+      const payment = await txDb.findById('payments', req.params.id);
+      if (!payment) throw new NotFoundError('Payment not found');
+      if (payment.status !== PAYMENT_STATUS.VERIFIED) {
+        throw new ConflictError('Only verified payments can be refunded');
+      }
+      const refunded = await txDb.update('payments', payment.id, {
+        status: PAYMENT_STATUS.REFUNDED,
+        refundedBy: req.user.id,
+        refundedAt: nowIso(),
+      });
+      await txDb.update('orders', payment.orderId, {
+        paymentStatus: PAYMENT_STATUS.REFUNDED,
+        status: ORDER_STATUS.REFUNDED,
+      });
+      return refunded;
+    });
+    await logAudit({ req, action: 'payments.refund', module: 'payments', entityId: updated.id });
+    return sendSuccess(res, updated, 'Payment refunded');
+  },
+};

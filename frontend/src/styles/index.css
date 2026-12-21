@@ -1,0 +1,120 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+body {
+  font-family: 'Kantumruy Pro', 'Inter', system-ui, -apple-system, sans-serif;
+}
+
+@layer utilities {
+  .card-3d {
+    box-shadow:
+      0 1px 0 0 rgba(255, 255, 255, 0.9) inset,
+      0 1px 2px rgba(15, 23, 42, 0.05),
+      0 6px 16px -4px rgba(15, 23, 42, 0.07),
+      0 14px 28px -12px rgba(15, 23, 42, 0.06);
+    transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 200ms ease, border-color 200ms ease;
+  }
+
+  .card-3d:hover {
+    transform: translateY(-2px);
+    box-shadow:
+      0 1px 0 0 rgba(255, 255, 255, 0.95) inset,
+      0 4px 8px -2px rgba(15, 23, 42, 0.08),
+      0 14px 28px -6px rgba(15, 23, 42, 0.11),
+      0 24px 40px -16px rgba(15, 23, 42, 0.08);
+  }
+
+  .dark .card-3d {
+    box-shadow:
+      0 1px 0 0 rgba(255, 255, 255, 0.07) inset,
+      0 2px 4px rgba(0, 0, 0, 0.35),
+      0 10px 24px -6px rgba(0, 0, 0, 0.5),
+      0 18px 36px -14px rgba(0, 0, 0, 0.45);
+  }
+
+  .dark .card-3d:hover {
+    transform: translateY(-2px);
+    box-shadow:
+      0 1px 0 0 rgba(255, 255, 255, 0.12) inset,
+      0 4px 10px rgba(0, 0, 0, 0.45),
+      0 16px 34px -8px rgba(0, 0, 0, 0.65),
+      0 26px 48px -16px rgba(0, 0, 0, 0.55);
+  }
+
+  .card-3d-static {
+    box-shadow:
+      0 1px 0 0 rgba(255, 255, 255, 0.9) inset,
+      0 1px 2px rgba(15, 23, 42, 0.05),
+      0 6px 16px -4px rgba(15, 23, 42, 0.07),
+      0 14px 28px -12px rgba(15, 23, 42, 0.06);
+  }
+
+  .dark .card-3d-static {
+    box-shadow:
+      0 1px 0 0 rgba(255, 255, 255, 0.07) inset,
+      0 2px 4px rgba(0, 0, 0, 0.35),
+      0 10px 24px -6px rgba(0, 0, 0, 0.5),
+      0 18px 36px -14px rgba(0, 0, 0, 0.45);
+  }
+
+  .skeleton {
+    position: relative;
+    overflow: hidden;
+    background-color: #e2e8f0;
+  }
+
+  .dark .skeleton {
+    background-color: #1e293b;
+  }
+
+  .skeleton::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    transform: translateX(-100%);
+    background: linear-gradient(
+      90deg,
+      transparent 0%,
+      rgba(255, 255, 255, 0.55) 50%,
+      transparent 100%
+    );
+    animation: shimmer 1.35s infinite ease-in-out;
+  }
+
+  .dark .skeleton::after {
+    background: linear-gradient(
+      90deg,
+      transparent 0%,
+      rgba(255, 255, 255, 0.08) 50%,
+      transparent 100%
+    );
+  }
+
+  .animate-fade-in-up {
+    animation: fadeInUp 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
+  .stagger-1 { animation-delay: 40ms; }
+  .stagger-2 { animation-delay: 90ms; }
+  .stagger-3 { animation-delay: 140ms; }
+  .stagger-4 { animation-delay: 190ms; }
+  .stagger-5 { animation-delay: 240ms; }
+}
+
+@keyframes shimmer {
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+@keyframes fadeInUp {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
