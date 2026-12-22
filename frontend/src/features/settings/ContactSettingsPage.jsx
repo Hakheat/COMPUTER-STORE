@@ -92,7 +92,7 @@ export function ContactSettingsPage() {
     : `https://www.google.com/maps?q=${queryForMap}&z=15&output=embed`;
 
   return (
-    <div className="w-full max-w-5xl space-y-6 animate-fade-in-up">
+    <div className="w-full space-y-6 animate-fade-in-up">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold text-slate-900 dark:text-white">
@@ -146,10 +146,10 @@ export function ContactSettingsPage() {
       {isLoading ? (
         <div className="p-8 text-center text-sm text-slate-400">Loading...</div>
       ) : (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
           <form
             onSubmit={handleSubmit}
-            className="lg:col-span-7 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-5 shadow-sm"
+            className="lg:col-span-6 xl:col-span-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 space-y-5 shadow-sm flex flex-col justify-between"
           >
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
@@ -293,7 +293,7 @@ export function ContactSettingsPage() {
           </form>
 
           {/* Live Map Preview */}
-          <div className="lg:col-span-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-sm flex flex-col gap-3">
+          <div className="lg:col-span-6 xl:col-span-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 shadow-sm flex flex-col gap-3">
             <div className="flex items-center justify-between">
               <h2 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
                 <MapPin className="h-4 w-4 text-blue-600" />
@@ -301,11 +301,11 @@ export function ContactSettingsPage() {
               </h2>
               <span className="text-[11px] text-slate-400">Google Maps</span>
             </div>
-            <div className="relative flex-1 min-h-[320px] w-full overflow-hidden rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-800">
+            <div className="relative flex-1 min-h-[340px] lg:min-h-[460px] w-full overflow-hidden rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-800">
               <iframe
                 title="Google Maps Preview"
                 src={previewMapSrc}
-                className="absolute inset-0 h-full w-full border-0"
+                className="absolute left-0 right-0 -top-[128px] h-[calc(100%+128px)] w-full border-0"
                 loading="lazy"
                 referrerPolicy="no-referrer-when-downgrade"
               />

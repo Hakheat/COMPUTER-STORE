@@ -200,7 +200,7 @@ export function ContactPage() {
                 <iframe
                   title={`${siteName} Google Map`}
                   src={mapEmbedUrl}
-                  className="absolute inset-0 h-full w-full border-0"
+                  className="absolute left-0 right-0 -top-[128px] h-[calc(100%+128px)] w-full border-0"
                   loading="lazy"
                   referrerPolicy="no-referrer-when-downgrade"
                   allowFullScreen

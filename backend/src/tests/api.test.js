@@ -477,3 +477,53 @@ test('Website Branding GET/PUT and cache invalidation work', async () => {
   assert.equal(after.body.data.siteName, 'TECH HUB KH');
   assert.equal(after.body.data.logoUrl, 'https://example.com/logo.png');
 });
+
+test('Payment Settings support multiple KHQR Bakong API keys and caching', async () => {
+  const unauth = await req('PUT', '/payments/settings', { body: { khqrAccountId: 'hack@aba' } });
+  assert.equal(unauth.status, 401);
+
+  const saved = await req('PUT', '/payments/settings', {
+    token: adminToken,
+    body: {
+      khqrEnabled: true,
+      khqrAccountId: 'shop@aba',
+      khqrMerchantName: 'COMPUTER STORE',
+      khqrApiKeys: [
+        { id: 'k1', label: 'Primary Key', key: 'tok_primary_123' },
+        { id: 'k2', label: 'Backup Key', key: 'tok_backup_456' },
+        { id: 'k3', label: 'Empty Should Drop', key: '   ' },
+      ],
+    },
+  });
+  assert.equal(saved.status, 200);
+  assert.equal(saved.body.data.khqrApiKeys.length, 2);
+  assert.equal(saved.body.data.khqrMerchantToken, 'tok_primary_123');
+
+  const fetched = await req('GET', '/payments/settings', { token: adminToken });
+  assert.equal(fetched.status, 200);
+  assert.equal(fetched.body.data.khqrAccountId, 'shop@aba');
+  assert.equal(fetched.body.data.khqrApiKeys.length, 2);
+  assert.equal(fetched.body.data.khqrApiKeys[1].key, 'tok_backup_456');
+
+  const qr = await req('POST', '/payments/khqr/generate', {
+    token: adminToken,
+    body: { amountUsd: 99, orderNumber: 'POS-999' },
+  });
+  assert.equal(qr.status, 200);
+  assert.ok(qr.body.data.qrPayload.startsWith('000201'));
+  assert.ok(qr.body.data.qrPayload.includes('5303840'));
+  assert.ok(qr.body.data.qrPayload.includes('540299'));
+  assert.equal(qr.body.data.isValidKhqr, true);
+  assert.equal(qr.body.data.md5.length, 32);
+  assert.equal(qr.body.data.merchantName, 'COMPUTER STORE');
+
+  // KHQR generate/check reject unauthenticated calls and invalid md5
+  const unauthQr = await req('POST', '/payments/khqr/generate', { body: { amountUsd: 10 } });
+  assert.equal(unauthQr.status, 401);
+
+  const badCheck = await req('POST', '/payments/khqr/check', {
+    token: adminToken,
+    body: { md5: 'x' },
+  });
+  assert.equal(badCheck.status, 400);
+});

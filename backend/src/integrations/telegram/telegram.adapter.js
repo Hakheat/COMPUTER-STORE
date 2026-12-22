@@ -132,4 +132,63 @@ export const telegramAdapter = {
       return { sent: false, mode: 'live', log };
     }
   },
+
+  async sendPhoto({ chatId, photoUrl, caption = '', eventType = 'general', botType = 'notify' }) {
+    const db = getDatabase();
+    const token = await resolveToken(botType);
+    const cfg = await db.findById('telegramConfig', botType === 'shop' ? 'shop_bot' : 'default');
+    const targetChatId =
+      chatId ||
+      cfg?.groupChatId ||
+      telegramConfig.groupChatId ||
+      telegramConfig.adminChatIds[0] ||
+      'mock-admin-chat';
+
+    if (!photoUrl || !String(photoUrl).startsWith('http')) {
+      return this.sendMessage({ chatId: targetChatId, text: caption, eventType, botType });
+    }
+
+    if (!token) {
+      const log = await db.insert('telegramLogs', {
+        botType,
+        eventType,
+        chatId: targetChatId,
+        text: caption,
+        photoUrl,
+        status: 'logged-mock',
+        mode: 'mock-non-production',
+      });
+      return { sent: true, mode: 'mock-non-production', log };
+    }
+
+    try {
+      const url = `https://api.telegram.org/bot${token}/sendPhoto`;
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          chat_id: targetChatId,
+          photo: photoUrl,
+          caption: String(caption).slice(0, 1024),
+        }),
+        signal: AbortSignal.timeout(10000),
+      });
+      const data = await res.json();
+      if (!data.ok) {
+        return this.sendMessage({ chatId: targetChatId, text: caption, eventType, botType });
+      }
+      const log = await db.insert('telegramLogs', {
+        botType,
+        eventType,
+        chatId: targetChatId,
+        text: caption,
+        photoUrl,
+        status: 'sent',
+        mode: 'live',
+      });
+      return { sent: true, mode: 'live', log };
+    } catch {
+      return this.sendMessage({ chatId: targetChatId, text: caption, eventType, botType });
+    }
+  },
 };

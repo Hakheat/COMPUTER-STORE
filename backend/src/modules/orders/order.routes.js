@@ -41,14 +41,26 @@ export async function createOrderTransaction({ payload, userId }) {
     }
 
     const lineItems = [];
+    const notifyProducts = [];
     let subtotal = 0;
     for (const reqItem of payload.items) {
       const product = await txDb.findById('products', reqItem.productId);
       if (!product) throw new NotFoundError(`Product ${reqItem.productId} not found`);
-      const unitPrice = product.discountPrice ?? product.sellingPrice;
+      const category = product.categoryId ? await txDb.findById('categories', product.categoryId) : null;
+      const unitPrice = Number(product.discountPrice) > 0 ? Number(product.discountPrice) : Number(product.sellingPrice);
       const lineTotal = unitPrice * reqItem.quantity;
       subtotal += lineTotal;
       lineItems.push({ productId: product.id, sku: product.sku, name: product.name, quantity: reqItem.quantity, unitPrice, lineTotal });
+      notifyProducts.push({
+        name: product.name,
+        sku: product.sku,
+        category: category ? (category.nameKm ? `${category.name} (${category.nameKm})` : category.name) : '',
+        description: String(product.description || '').trim(),
+        image: product.images?.[0] || '',
+        quantity: reqItem.quantity,
+        unitPrice,
+        lineTotal,
+      });
 
       await applyStockChange({
         txDb,
@@ -102,10 +114,60 @@ export async function createOrderTransaction({ payload, userId }) {
       timeline: [{ status: initialStatus, note: 'Order created', at: nowIso(), by: userId }],
     });
 
-    await telegramAdapter.sendMessage({
-      eventType: 'new_order',
-      text: `[New Order] ${order.orderNumber} (${order.channel}) - $${order.totalUsd.toFixed(2)}`,
+    const customer = payload.customerId ? await txDb.findById('customers', payload.customerId) : null;
+    const channelLabel =
+      order.channel === 'pos'
+        ? 'POS Terminal'
+        : order.channel === 'telegram'
+        ? 'Telegram Shop Bot'
+        : 'Website Store';
+    const paymentLabel =
+      order.paymentMethod === 'khqr_bakong'
+        ? 'KHQR / Bakong'
+        : order.paymentMethod === 'cash_at_store'
+        ? 'Cash'
+        : order.paymentMethod === 'cod'
+        ? 'Cash on Delivery'
+        : order.paymentMethod;
+
+    const itemLines = notifyProducts.flatMap((p, idx) => {
+      const desc = p.description ? (p.description.length > 140 ? `${p.description.slice(0, 140)}...` : p.description) : '';
+      return [
+        `${idx + 1}. ${p.name} (${p.sku})`,
+        p.category ? `   • ប្រភេទ: ${p.category}` : null,
+        desc ? `   • ពណ៌នា: ${desc}` : null,
+        `   • ចំនួន: ${p.quantity} × $${p.unitPrice.toFixed(2)} = $${p.lineTotal.toFixed(2)}`,
+      ].filter(Boolean);
     });
+
+    const detailMessage = [
+      `🛒 New Order: ${order.orderNumber}`,
+      `Channel: ${channelLabel}`,
+      customer ? `Customer: ${customer.name}${customer.phone ? ` (${customer.phone})` : ''}` : null,
+      order.shippingAddress ? `Address: ${order.shippingAddress}` : null,
+      `Payment: ${paymentLabel} (${order.paymentStatus})`,
+      '',
+      'Products:',
+      ...itemLines,
+      '',
+      `Total: $${order.totalUsd.toFixed(2)} (~${order.totalKhr.toLocaleString()} ៛)`,
+    ]
+      .filter((line) => line !== null)
+      .join('\n');
+
+    const firstPhoto = notifyProducts.find((p) => p.image && p.image.startsWith('http'))?.image || '';
+    if (firstPhoto) {
+      await telegramAdapter.sendPhoto({
+        eventType: 'new_order',
+        photoUrl: firstPhoto,
+        caption: detailMessage,
+      });
+    } else {
+      await telegramAdapter.sendMessage({
+        eventType: 'new_order',
+        text: detailMessage,
+      });
+    }
 
     return order;
   });

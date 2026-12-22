@@ -31,7 +31,16 @@ function invalidateIfHot(collection) {
     if (collection === 'products' || collection === 'inventory' || collection === 'orders' || collection === 'telegramConfig') {
       cacheService.invalidatePrefix('bot:');
     }
-    if (collection === 'heroSlides' || collection === 'socialLinks' || collection === 'siteBranding' || collection === 'siteContact' || collection === 'categories' || collection === 'brands') {
+    if (
+      collection === 'products' ||
+      collection === 'inventory' ||
+      collection === 'heroSlides' ||
+      collection === 'socialLinks' ||
+      collection === 'siteBranding' ||
+      collection === 'siteContact' ||
+      collection === 'categories' ||
+      collection === 'brands'
+    ) {
       cacheService.invalidatePrefix('web:');
     }
   }
@@ -96,6 +105,12 @@ export class PostgresDatabaseAdapter {
         ON ep_collections (collection, (data->>'warehouseId'));
       CREATE INDEX IF NOT EXISTS idx_ep_collections_product
         ON ep_collections (collection, (data->>'productId'));
+      CREATE INDEX IF NOT EXISTS idx_ep_collections_category
+        ON ep_collections (collection, (data->>'categoryId'));
+      CREATE INDEX IF NOT EXISTS idx_ep_collections_brand
+        ON ep_collections (collection, (data->>'brandId'));
+      CREATE INDEX IF NOT EXISTS idx_ep_collections_active
+        ON ep_collections (collection, (data->>'active'));
     `);
   }
 

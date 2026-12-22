@@ -70,7 +70,7 @@ export function StorefrontPage() {
   const { data: apiSlides = [] } = useQuery({
     queryKey: ['public-hero-slides'],
     queryFn: async () => (await apiClient.get('/ecommerce/hero-slides')).data.data || [],
-    staleTime: 30_000,
+    staleTime: 5 * 60_000,
   });
 
   const { data: apiCategories = [] } = useQuery({

@@ -1,8 +1,10 @@
 import { getDatabase } from '../../database/index.js';
 import { appConfig } from '../../config/app.config.js';
-import { convertUsdToKhr } from '../../common/helpers/response.helper.js';
+import { convertUsdToKhr, nowIso } from '../../common/helpers/response.helper.js';
 import { cacheService } from '../../common/cache/cache.service.js';
-import { PAYMENT_METHODS } from '../../common/constants/index.js';
+import { ORDER_STATUS, PAYMENT_METHODS, PAYMENT_STATUS } from '../../common/constants/index.js';
+import { bakongAdapter } from '../bakong/bakong.adapter.js';
+import { renderKhqrPosterPng } from '../bakong/khqr-poster.js';
 import { createOrderTransaction } from '../../modules/orders/order.routes.js';
 import { resolveToken, telegramAdapter } from './telegram.adapter.js';
 
@@ -55,32 +57,148 @@ async function getCachedCatalog() {
   const catalog = products.map((p) => ({
     ...p,
     availableStock: stockByProduct.get(p.id) || 0,
-    effectivePrice: p.discountPrice ?? p.sellingPrice,
+    effectivePrice: Number(p.discountPrice) > 0 ? Number(p.discountPrice) : Number(p.sellingPrice),
   }));
 
   await cacheService.set(cacheKey, catalog, 30);
   return catalog;
 }
 
+const BTN_LAPTOPS = '💻 Laptops & PCs';
+const BTN_PRODUCTS = '🛍 All Products';
+const BTN_ORDERS = '📦 My Orders';
+const BTN_SUPPORT = '📞 Support';
+const BTN_LOCATION = '📍 Store Location';
+const BTN_DEALS = '🔥 Hot Deals & Promo';
+
+const SHOP_KEYBOARD = {
+  keyboard: [
+    [{ text: BTN_LAPTOPS }, { text: BTN_PRODUCTS }],
+    [{ text: BTN_ORDERS }],
+    [{ text: BTN_SUPPORT }, { text: BTN_LOCATION }],
+    [{ text: BTN_DEALS }],
+  ],
+  resize_keyboard: true,
+  is_persistent: true,
+};
+
 async function sendMainMenu(chatId, cfg) {
+  const db = getDatabase();
+  const branding = await db.findById('siteBranding', 'default');
+  const storeName = branding?.siteName || 'COMPUTER STORE';
+
   const text = [
-    `🛍 *ElectroERP Computer Store*`,
+    `💻 *${storeName}*`,
+    branding?.subtitle ? `_${branding.subtitle}_` : '_Laptop & PC Store, Phnom Penh_',
     '',
-    cfg.welcomeMessage || 'Browse all products and place your order directly in Telegram!',
+    cfg.welcomeMessage || 'Welcome! Browse our latest laptops, PCs & accessories, pay with KHQR (All Banks) right here in Telegram.',
     '',
-    'Choose an option below:',
+    '👇 Use the menu buttons below to get started:',
   ].join('\n');
 
   await telegramAdapter.callApi('shop', 'sendMessage', {
     chat_id: chatId,
     text,
     parse_mode: 'Markdown',
-    reply_markup: {
-      inline_keyboard: [
-        [{ text: '🛒 Browse All Products', callback_data: 'menu:products' }],
-        [{ text: '📦 My Orders', callback_data: 'menu:orders' }],
-      ],
-    },
+    reply_markup: SHOP_KEYBOARD,
+  });
+}
+
+async function sendFilteredProducts(chatId, title, filterFn) {
+  const all = await getCachedCatalog();
+  const products = filterFn ? all.filter(filterFn) : all;
+
+  if (!products.length) {
+    await telegramAdapter.callApi('shop', 'sendMessage', {
+      chat_id: chatId,
+      text: `No products found under *${title}* right now. Tap *${BTN_PRODUCTS}* to see everything!`,
+      parse_mode: 'Markdown',
+      reply_markup: SHOP_KEYBOARD,
+    });
+    return;
+  }
+
+  const lines = [`*${title}*`, 'Tap a product below to view details & order:'];
+  const buttons = [];
+
+  for (const p of products.slice(0, 20)) {
+    const statusLabel = p.availableStock > 0 ? `In stock: ${p.availableStock}` : 'Out of stock';
+    const hasDeal = Number(p.discountPrice) > 0 && Number(p.discountPrice) < Number(p.sellingPrice);
+    const priceLabel = hasDeal
+      ? `$${Number(p.effectivePrice).toFixed(2)} (was $${Number(p.sellingPrice).toFixed(0)})`
+      : `$${Number(p.effectivePrice).toFixed(2)}`;
+    lines.push(`• *${p.name}* — ${priceLabel} (${statusLabel})`);
+    buttons.push([
+      {
+        text: `${hasDeal ? '🔥 ' : ''}${p.name} · $${Number(p.effectivePrice).toFixed(0)}${p.availableStock > 0 ? '' : ' (Out)'}`,
+        callback_data: `prod:${p.id}`,
+      },
+    ]);
+  }
+
+  buttons.push([{ text: '⬅️ Back to Menu', callback_data: 'menu:home' }]);
+
+  await telegramAdapter.callApi('shop', 'sendMessage', {
+    chat_id: chatId,
+    text: lines.join('\n'),
+    parse_mode: 'Markdown',
+    reply_markup: { inline_keyboard: buttons },
+  });
+}
+
+async function sendSupportInfo(chatId) {
+  const db = getDatabase();
+  const [contact, branding] = await Promise.all([
+    db.findById('siteContact', 'default'),
+    db.findById('siteBranding', 'default'),
+  ]);
+  const storeName = branding?.siteName || 'COMPUTER STORE';
+  const phone = contact?.phone || '+855 23 888 999';
+  const email = contact?.email || 'support@computerstore.kh';
+  const hours = contact?.hoursEn || 'Mon – Sun · 8:00 AM – 8:00 PM';
+
+  await telegramAdapter.callApi('shop', 'sendMessage', {
+    chat_id: chatId,
+    text: [
+      `📞 *${storeName} Support*`,
+      '',
+      `☎️ Phone: \`${phone}\``,
+      `📧 Email: ${email}`,
+      `🕒 Hours: ${hours}`,
+      '',
+      'Need help picking a laptop or checking your order? Our team is ready to assist!',
+    ].join('\n'),
+    parse_mode: 'Markdown',
+    reply_markup: SHOP_KEYBOARD,
+  });
+}
+
+async function sendLocationInfo(chatId) {
+  const db = getDatabase();
+  const [contact, branding] = await Promise.all([
+    db.findById('siteContact', 'default'),
+    db.findById('siteBranding', 'default'),
+  ]);
+  const storeName = branding?.siteName || 'COMPUTER STORE';
+  const addrEn = contact?.addressEn || 'Phnom Penh, Cambodia';
+  const addrKm = contact?.addressKm || '';
+  const query = encodeURIComponent(contact?.mapQuery || addrEn);
+  const mapUrl = `https://www.google.com/maps/search/?api=1&query=${query}`;
+
+  await telegramAdapter.callApi('shop', 'sendMessage', {
+    chat_id: chatId,
+    text: [
+      `📍 *${storeName} Location*`,
+      '',
+      `🏙 ${addrEn}`,
+      addrKm ? `🇰🇭 ${addrKm}` : null,
+      '',
+      `🗺 Google Maps: ${mapUrl}`,
+    ]
+      .filter((l) => l !== null)
+      .join('\n'),
+    parse_mode: 'Markdown',
+    reply_markup: SHOP_KEYBOARD,
   });
 }
 
@@ -193,6 +311,140 @@ async function sendProductDetail(chatId, productId) {
   });
 }
 
+async function sendKhqrPhotoToCustomer({ chatId, order, payment, khqr }) {
+  const token = await resolveToken('shop');
+  if (!token) throw new Error('Shop Bot token not configured');
+
+  const pngBuffer = await renderKhqrPosterPng({
+    qrPayload: khqr.qrPayload,
+    merchantName: khqr.merchantName,
+    merchantId: khqr.merchantId,
+    amountUsd: order.totalUsd,
+    amountKhr: convertUsdToKhr(order.totalUsd, appConfig.khrExchangeRate),
+  });
+
+  const captionLines = [
+    `💳 *KHQR Bakong Payment*`,
+    `Order #: \`${order.orderNumber}\``,
+    `Amount: *${fmtPrice(order.totalUsd)}*`,
+    `Merchant: *${khqr.merchantName || 'COMPUTER STORE'}*`,
+    khqr.merchantId ? `Merchant ID: \`${khqr.merchantId}\`` : null,
+    `Banks: ABA · ACLEDA · Wing · Canadia · All KHQR`,
+    '',
+    `⏱ Valid for *5 minutes*. Scan this QR code to pay, then tap *Check Payment*.`,
+  ].filter((l) => l !== null);
+
+  const form = new FormData();
+  form.append('chat_id', String(chatId));
+  form.append('photo', new Blob([pngBuffer], { type: 'image/png' }), `KHQR-${order.orderNumber}.png`);
+  form.append('caption', captionLines.join('\n'));
+  form.append('parse_mode', 'Markdown');
+  form.append(
+    'reply_markup',
+    JSON.stringify({
+      inline_keyboard: [
+        [{ text: '✅ Check Payment', callback_data: `chkpay:${payment.id}` }],
+        [
+          { text: '📦 My Orders', callback_data: 'menu:orders' },
+          { text: '🛒 Shop More', callback_data: 'menu:products' },
+        ],
+      ],
+    })
+  );
+
+  const res = await fetch(`https://api.telegram.org/bot${token}/sendPhoto`, {
+    method: 'POST',
+    body: form,
+    signal: AbortSignal.timeout(15000),
+  });
+  const body = await res.json();
+  if (!body?.ok) {
+    throw new Error(body?.description || 'Failed to send KHQR photo');
+  }
+}
+
+async function checkTelegramKhqrPayment({ chatId, paymentId }) {
+  const db = getDatabase();
+  const payment = await db.findById('payments', paymentId);
+  if (!payment) {
+    await telegramAdapter.callApi('shop', 'sendMessage', {
+      chat_id: chatId,
+      text: '⚠️ Payment record not found.',
+    });
+    return;
+  }
+
+  if (payment.status === PAYMENT_STATUS.VERIFIED) {
+    await telegramAdapter.callApi('shop', 'sendMessage', {
+      chat_id: chatId,
+      text: '✅ This payment is already verified! Thank you for your order.',
+      reply_markup: { inline_keyboard: [[{ text: '📦 My Orders', callback_data: 'menu:orders' }]] },
+    });
+    return;
+  }
+
+  const paySettings = await db.findById('paymentSettings', 'default');
+  const verification = await bakongAdapter.verifyTransaction({
+    reference: payment.md5 || payment.reference,
+    settings: paySettings,
+    strict: true,
+  });
+
+  if (verification.verified) {
+    await db.update('payments', payment.id, {
+      status: PAYMENT_STATUS.VERIFIED,
+      verifiedAt: verification.verifiedAt || nowIso(),
+      verifiedBy: 'bakong_open_api',
+      mode: verification.mode,
+    });
+    const order = await db.findById('orders', payment.orderId);
+    if (order) {
+      await db.update('orders', order.id, {
+        paymentStatus: PAYMENT_STATUS.VERIFIED,
+        status: order.status === ORDER_STATUS.PENDING ? ORDER_STATUS.CONFIRMED : order.status,
+      });
+      await telegramAdapter.sendMessage({
+        event: 'payment_confirmed',
+        text: `✅ *Telegram KHQR Paid!*\nOrder: \`${order.orderNumber}\`\nAmount: *$${Number(order.totalUsd).toFixed(2)}*\nRef: \`${payment.reference}\``,
+      }).catch(() => null);
+    }
+
+    await telegramAdapter.callApi('shop', 'sendMessage', {
+      chat_id: chatId,
+      text: [
+        `🎉 *Payment Verified!*`,
+        order ? `Order #: \`${order.orderNumber}\`` : null,
+        `Amount: *${fmtPrice(payment.amountUsd)}*`,
+        `Status: Confirmed`,
+        '',
+        'Thank you! We are preparing your order now.',
+      ].filter((l) => l !== null).join('\n'),
+      parse_mode: 'Markdown',
+      reply_markup: {
+        inline_keyboard: [
+          [{ text: '📦 My Orders', callback_data: 'menu:orders' }],
+          [{ text: '🛒 Continue Shopping', callback_data: 'menu:products' }],
+        ],
+      },
+    });
+    return;
+  }
+
+  await telegramAdapter.callApi('shop', 'sendMessage', {
+    chat_id: chatId,
+    text: verification.message && verification.mode !== 'live'
+      ? `ℹ️ ${verification.message}`
+      : '⏳ Payment not detected yet. Please complete the KHQR scan payment, then tap *Check Payment* again.',
+    parse_mode: 'Markdown',
+    reply_markup: {
+      inline_keyboard: [
+        [{ text: '🔄 Check Payment Again', callback_data: `chkpay:${payment.id}` }],
+        [{ text: '📦 My Orders', callback_data: 'menu:orders' }],
+      ],
+    },
+  });
+}
+
 async function placeTelegramOrder({ chatId, fromUser, productId, paymentMethod }) {
   const db = getDatabase();
   const tgCode = `TG-${fromUser.id}`;
@@ -227,6 +479,28 @@ async function placeTelegramOrder({ chatId, fromUser, productId, paymentMethod }
       },
       userId: `tg_${fromUser.id}`,
     });
+
+    if (paymentMethod === PAYMENT_METHODS.KHQR && Number(order.totalUsd) > 0) {
+      const paySettings = await db.findById('paymentSettings', 'default');
+      const khqr = await bakongAdapter.generateKhqrPayment({
+        orderNumber: order.orderNumber,
+        amountUsd: order.totalUsd,
+        settings: paySettings,
+      });
+      const payment = await db.insert('payments', {
+        orderId: order.id,
+        method: PAYMENT_METHODS.KHQR,
+        amountUsd: order.totalUsd,
+        amountKhr: convertUsdToKhr(order.totalUsd, appConfig.khrExchangeRate),
+        reference: khqr.reference,
+        md5: khqr.md5,
+        qrPayload: khqr.qrPayload,
+        mode: khqr.mode,
+        status: PAYMENT_STATUS.PENDING,
+      });
+      await sendKhqrPhotoToCustomer({ chatId, order, payment, khqr });
+      return;
+    }
 
     const methodLabel = paymentMethod === PAYMENT_METHODS.KHQR ? 'KHQR / Bakong' : 'Cash on Delivery';
     await telegramAdapter.callApi('shop', 'sendMessage', {
@@ -299,16 +573,55 @@ async function handleUpdate(update) {
     const chat = update.message.chat;
     if (chat?.type !== 'private') return;
     const rawText = String(update.message.text || '').trim();
-    if (!rawText.startsWith('/')) return;
+    if (!rawText) return;
 
-    const text = rawText.split(/\s+/)[0].split('@')[0].toLowerCase();
     const cfg = await getShopSettings();
     if (cfg.enabled === false) return;
 
+    if (rawText === BTN_LAPTOPS) {
+      await sendFilteredProducts(chat.id, '💻 Laptops & PCs', (p) =>
+        `${p.name} ${p.description || ''} ${p.sku || ''}`.toLowerCase().match(/laptop|macbook|pc|xps|dell|asus|hp|lenovo|msi|acer|thinkpad|vivobook|zenbook|rog|tuf/)
+      );
+      return;
+    }
+    if (rawText === BTN_PRODUCTS) {
+      await sendProductList(chat.id);
+      return;
+    }
+    if (rawText === BTN_ORDERS) {
+      await sendMyOrders(chat.id, update.message.from);
+      return;
+    }
+    if (rawText === BTN_SUPPORT) {
+      await sendSupportInfo(chat.id);
+      return;
+    }
+    if (rawText === BTN_LOCATION) {
+      await sendLocationInfo(chat.id);
+      return;
+    }
+    if (rawText === BTN_DEALS) {
+      await sendFilteredProducts(chat.id, '🔥 Hot Deals & Promo', (p) =>
+        (Number(p.discountPrice) > 0 && Number(p.discountPrice) < Number(p.sellingPrice)) || p.featured
+      );
+      return;
+    }
+
+    if (!rawText.startsWith('/')) return;
+
+    const text = rawText.split(/\s+/)[0].split('@')[0].toLowerCase();
     if (text === '/shop' || text === '/products') {
       await sendProductList(chat.id);
     } else if (text === '/myorders' || text === '/orders') {
       await sendMyOrders(chat.id, update.message.from);
+    } else if (text === '/deals' || text === '/promo') {
+      await sendFilteredProducts(chat.id, '🔥 Hot Deals & Promo', (p) =>
+        (Number(p.discountPrice) > 0 && Number(p.discountPrice) < Number(p.sellingPrice)) || p.featured
+      );
+    } else if (text === '/support') {
+      await sendSupportInfo(chat.id);
+    } else if (text === '/location') {
+      await sendLocationInfo(chat.id);
     } else if (text === '/start' || text === '/help') {
       await sendMainMenu(chat.id, cfg);
     }
@@ -339,6 +652,9 @@ async function handleUpdate(update) {
     } else if (data.startsWith('buy:')) {
       const [, productId, paymentMethod] = data.split(':');
       await Promise.all([ackPromise, placeTelegramOrder({ chatId, fromUser: cq.from, productId, paymentMethod })]);
+    } else if (data.startsWith('chkpay:')) {
+      const paymentId = data.slice(7);
+      await Promise.all([ackPromise, checkTelegramKhqrPayment({ chatId, paymentId })]);
     } else {
       await ackPromise;
     }

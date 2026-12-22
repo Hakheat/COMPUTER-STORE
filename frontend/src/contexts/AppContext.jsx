@@ -7,7 +7,7 @@ const KHR_RATE = Number(import.meta.env.VITE_KHR_EXCHANGE_RATE || 4100);
 
 export function AppProvider({ children }) {
   const [lang, setLang] = useState(() => localStorage.getItem('ep_lang') || 'en');
-  const [currency, setCurrency] = useState(() => localStorage.getItem('ep_currency') || 'USD');
+  const [currency, setCurrency] = useState('USD');
   const [dark, setDark] = useState(() => localStorage.getItem('ep_theme') === 'dark');
   const [cart, setCart] = useState([]);
 

@@ -12,7 +12,7 @@ export const existingWebsiteAdapter = {
       sku: product.sku,
       name: product.name,
       nameKm: product.nameKm,
-      price: product.discountPrice ?? product.sellingPrice,
+      price: Number(product.discountPrice) > 0 ? Number(product.discountPrice) : Number(product.sellingPrice),
       originalPrice: product.sellingPrice,
       featured: Boolean(product.featured),
       images: product.images || [],

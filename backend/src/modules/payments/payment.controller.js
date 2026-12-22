@@ -1,4 +1,5 @@
 import { getDatabase } from '../../database/index.js';
+import { cacheService } from '../../common/cache/cache.service.js';
 import { appConfig } from '../../config/app.config.js';
 import { ORDER_STATUS, PAYMENT_METHODS, PAYMENT_STATUS } from '../../common/constants/index.js';
 import { ConflictError, NotFoundError } from '../../common/exceptions/app.error.js';
@@ -9,16 +10,25 @@ import { telegramAdapter } from '../../integrations/telegram/telegram.adapter.js
 
 export const paymentController = {
   async getSettings(_req, res) {
+    const cacheKey = 'payments:settings';
+    const cached = await cacheService.get(cacheKey);
+    if (cached) {
+      res.setHeader('X-Cache', 'HIT');
+      return sendSuccess(res, cached);
+    }
     const db = getDatabase();
     const doc = await db.findById('paymentSettings', 'default');
+    const baseToken = process.env.BAKONG_MERCHANT_TOKEN || '';
     const data = doc || {
       id: 'default',
       khqrEnabled: true,
       khqrAccountId: process.env.BAKONG_ACCOUNT_ID || '',
+      khqrMerchantId: process.env.BAKONG_MERCHANT_ID || '',
       khqrMerchantName: process.env.BAKONG_MERCHANT_NAME || 'Electronics Store KH',
       khqrMerchantCity: process.env.BAKONG_MERCHANT_CITY || 'Phnom Penh',
       khqrApiUrl: process.env.BAKONG_API_URL || 'https://api-bakong.nbc.gov.kh',
-      khqrMerchantToken: process.env.BAKONG_MERCHANT_TOKEN || '',
+      khqrMerchantToken: baseToken,
+      khqrApiKeys: baseToken ? [{ id: 'key_1', label: 'API Key 1', key: baseToken }] : [],
       khqrWebhookSecret: process.env.BAKONG_WEBHOOK_SECRET || '',
       abaEnabled: false,
       abaMode: 'sandbox',
@@ -29,19 +39,41 @@ export const paymentController = {
       codEnabled: true,
       bankTransferEnabled: true,
     };
+    if (!Array.isArray(data.khqrApiKeys)) {
+      data.khqrApiKeys = data.khqrMerchantToken
+        ? [{ id: 'key_1', label: 'API Key 1', key: data.khqrMerchantToken }]
+        : [];
+    }
+    await cacheService.set(cacheKey, data, 60);
+    res.setHeader('X-Cache', 'MISS');
     return sendSuccess(res, data);
   },
 
   async updateSettings(req, res) {
     const db = getDatabase();
     const existing = await db.findById('paymentSettings', 'default');
+    const incomingKeys = Array.isArray(req.body.khqrApiKeys)
+      ? req.body.khqrApiKeys
+          .map((item, idx) => ({
+            id: String(item.id || `key_${idx + 1}`),
+            label: String(item.label || `API Key ${idx + 1}`).trim(),
+            key: String(item.key || '').trim(),
+          }))
+          .filter((item) => item.key.length > 0)
+      : existing?.khqrApiKeys;
+    const primaryKey = Array.isArray(incomingKeys)
+      ? incomingKeys[0]?.key || ''
+      : String(req.body.khqrMerchantToken ?? existing?.khqrMerchantToken ?? '').trim();
+
     const payload = {
       khqrEnabled: req.body.khqrEnabled ?? existing?.khqrEnabled ?? true,
       khqrAccountId: String(req.body.khqrAccountId ?? existing?.khqrAccountId ?? '').trim(),
+      khqrMerchantId: String(req.body.khqrMerchantId ?? existing?.khqrMerchantId ?? '').trim(),
       khqrMerchantName: String(req.body.khqrMerchantName ?? existing?.khqrMerchantName ?? '').trim(),
-      khqrMerchantCity: String(req.body.khqrMerchantCity ?? existing?.khqrMerchantCity ?? '').trim(),
-      khqrApiUrl: String(req.body.khqrApiUrl ?? existing?.khqrApiUrl ?? '').trim(),
-      khqrMerchantToken: String(req.body.khqrMerchantToken ?? existing?.khqrMerchantToken ?? '').trim(),
+      khqrMerchantCity: String(req.body.khqrMerchantCity ?? existing?.khqrMerchantCity ?? 'Phnom Penh').trim(),
+      khqrApiUrl: String(req.body.khqrApiUrl ?? existing?.khqrApiUrl ?? 'https://api-bakong.nbc.gov.kh').trim(),
+      khqrMerchantToken: primaryKey,
+      khqrApiKeys: Array.isArray(incomingKeys) ? incomingKeys : [],
       khqrWebhookSecret: String(req.body.khqrWebhookSecret ?? existing?.khqrWebhookSecret ?? '').trim(),
       abaEnabled: req.body.abaEnabled ?? existing?.abaEnabled ?? false,
       abaMode: req.body.abaMode ?? existing?.abaMode ?? 'sandbox',
@@ -55,6 +87,7 @@ export const paymentController = {
     const saved = existing
       ? await db.update('paymentSettings', 'default', payload)
       : await db.insert('paymentSettings', { id: 'default', ...payload });
+    await cacheService.invalidatePrefix('payments:');
     await logAudit({
       userId: req.user?.id,
       action: 'PAYMENT_SETTINGS_UPDATED',
@@ -88,9 +121,11 @@ export const paymentController = {
 
     let khqr = null;
     if (req.body.method === PAYMENT_METHODS.KHQR) {
+      const settings = await db.findById('paymentSettings', 'default');
       khqr = await bakongAdapter.generateKhqrPayment({
         orderNumber: order.orderNumber,
         amountUsd: order.totalUsd,
+        settings,
       });
     }
 
@@ -100,12 +135,41 @@ export const paymentController = {
       amountUsd: order.totalUsd,
       amountKhr: convertUsdToKhr(order.totalUsd, appConfig.khrExchangeRate),
       reference: khqr?.reference || `PAY-${Date.now().toString().slice(-6)}`,
+      md5: khqr?.md5 || null,
       qrPayload: khqr?.qrPayload || null,
       mode: khqr?.mode || 'manual',
       status: PAYMENT_STATUS.PENDING,
     });
 
     return sendSuccess(res, payment, 'Payment initiated', 201);
+  },
+
+  async generateKhqr(req, res) {
+    const db = getDatabase();
+    const settings = await db.findById('paymentSettings', 'default');
+    const amountUsd = Number(req.body.amountUsd || 0);
+    const orderNumber = String(req.body.orderNumber || `POS-${Date.now().toString().slice(-6)}`);
+    const khqr = await bakongAdapter.generateKhqrPayment({
+      orderNumber,
+      amountUsd,
+      settings,
+    });
+    return sendSuccess(res, {
+      ...khqr,
+      amountKhr: convertUsdToKhr(amountUsd, appConfig.khrExchangeRate),
+      orderNumber,
+    });
+  },
+
+  async checkKhqr(req, res) {
+    const db = getDatabase();
+    const settings = await db.findById('paymentSettings', 'default');
+    const verification = await bakongAdapter.verifyTransaction({
+      reference: String(req.body.md5 || '').trim(),
+      settings,
+      strict: true,
+    });
+    return sendSuccess(res, verification);
   },
 
   async verify(req, res) {

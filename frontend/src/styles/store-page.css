@@ -47,7 +47,10 @@
 .cc-hero-track {
   display: flex;
   height: 100%;
-  transition: transform 0.8s cubic-bezier(0.65, 0, 0.25, 1);
+  transform: translateZ(0);
+  will-change: transform;
+  backface-visibility: hidden;
+  transition: transform 0.7s cubic-bezier(0.22, 1, 0.36, 1);
   cursor: grab;
 }
 
@@ -199,6 +202,8 @@
 .cc-mq-track {
   display: flex;
   width: max-content;
+  will-change: transform;
+  transform: translateZ(0);
   animation: cc-mq 46s linear infinite;
 }
 
@@ -422,9 +427,9 @@
   border-radius: 4px;
   box-shadow: 0 2px 6px rgba(20, 22, 31, 0.04);
   cursor: pointer;
-  animation: cc-cardUp 0.6s var(--cc-ease) both;
-  animation-delay: calc(var(--d, 0) * 45ms);
-  transition: transform 0.3s var(--cc-ease), box-shadow 0.3s, border-color 0.25s;
+  contain: layout style;
+  transform: translateZ(0);
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.22s ease, border-color 0.2s ease;
 }
 
 .dark .cc-pc {

@@ -53,6 +53,11 @@ const checkoutSchema = z.object({
   items: z.array(z.object({ productId: z.string().min(1), quantity: z.number().int().positive() })).min(1),
 });
 
+const publicCheckKhqrSchema = z.object({
+  md5: z.string().min(4).max(128),
+  paymentId: z.string().max(120).optional(),
+});
+
 const router = Router();
 
 router.get('/catalog', asyncHandler(ecommerceController.getCatalog));
@@ -74,5 +79,6 @@ router.put('/branding', authenticate, validate(brandingSchema), asyncHandler(eco
 router.get('/contact', asyncHandler(ecommerceController.getContact));
 router.put('/contact', authenticate, validate(contactSchema), asyncHandler(ecommerceController.updateContact));
 router.post('/checkout', validate(checkoutSchema), asyncHandler(ecommerceController.checkout));
+router.post('/khqr/check', validate(publicCheckKhqrSchema), asyncHandler(ecommerceController.checkPublicKhqr));
 
 export default router;

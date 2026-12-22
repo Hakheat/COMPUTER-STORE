@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Save, Loader2, CheckCircle2, X, QrCode, Landmark, Banknote, Eye, EyeOff } from 'lucide-react';
+import { Save, Loader2, CheckCircle2, X, QrCode, Landmark, Banknote, Eye, EyeOff, Plus, Trash2 } from 'lucide-react';
 import { apiClient, getApiErrorMessage } from '../../services/api/client.js';
 import { useApp } from '../../contexts/AppContext.jsx';
 import { Badge, Button, Card, ErrorState, LoadingState } from '../../components/ui/index.jsx';
@@ -61,10 +61,12 @@ export function PaymentSettingsPage() {
   const [form, setForm] = useState({
     khqrEnabled: true,
     khqrAccountId: '',
+    khqrMerchantId: '',
     khqrMerchantName: '',
     khqrMerchantCity: 'Phnom Penh',
     khqrApiUrl: 'https://api-bakong.nbc.gov.kh',
     khqrMerchantToken: '',
+    khqrApiKeys: [{ id: 'key_1', label: 'API Key 1', key: '' }],
     khqrWebhookSecret: '',
     abaEnabled: false,
     abaMode: 'sandbox',
@@ -82,7 +84,13 @@ export function PaymentSettingsPage() {
   });
 
   useEffect(() => {
-    if (data) setForm((prev) => ({ ...prev, ...data }));
+    if (data) {
+      const normalizedKeys =
+        Array.isArray(data.khqrApiKeys) && data.khqrApiKeys.length > 0
+          ? data.khqrApiKeys
+          : [{ id: 'key_1', label: 'API Key 1', key: data.khqrMerchantToken || '' }];
+      setForm((prev) => ({ ...prev, ...data, khqrApiKeys: normalizedKeys }));
+    }
   }, [data]);
 
   const saveMutation = useMutation({
@@ -108,7 +116,7 @@ export function PaymentSettingsPage() {
         setFeedback(null);
         saveMutation.mutate(form);
       }}
-      className="w-full max-w-6xl space-y-5 animate-fade-in-up"
+      className="w-full space-y-5 animate-fade-in-up"
     >
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -145,9 +153,9 @@ export function PaymentSettingsPage() {
       )}
 
       {/* Gateways Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-stretch">
         {/* KHQR Bakong */}
-        <Card className="p-6 space-y-4">
+        <Card className="p-5 sm:p-6 space-y-4 h-full flex flex-col">
           <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
             <div className="flex items-center gap-3">
               <span className="h-10 w-10 rounded-xl bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 flex items-center justify-center">
@@ -174,55 +182,95 @@ export function PaymentSettingsPage() {
               />
             </div>
             <div>
-              <label className={labelCls}>Merchant Name</label>
+              <label className={labelCls}>
+                {isKm ? 'Merchant ID / លេខកុងធនាគារ' : 'Merchant ID / Bank Account'}
+              </label>
               <input
-                value={form.khqrMerchantName}
-                onChange={(e) => setForm((p) => ({ ...p, khqrMerchantName: e.target.value }))}
-                placeholder="Computer Store KH"
-                className={inputCls}
-              />
-            </div>
-            <div>
-              <label className={labelCls}>Merchant City</label>
-              <input
-                value={form.khqrMerchantCity}
-                onChange={(e) => setForm((p) => ({ ...p, khqrMerchantCity: e.target.value }))}
-                placeholder="Phnom Penh"
-                className={inputCls}
-              />
-            </div>
-            <div>
-              <label className={labelCls}>Bakong API URL</label>
-              <input
-                value={form.khqrApiUrl}
-                onChange={(e) => setForm((p) => ({ ...p, khqrApiUrl: e.target.value }))}
-                placeholder="https://api-bakong.nbc.gov.kh"
+                value={form.khqrMerchantId}
+                onChange={(e) => setForm((p) => ({ ...p, khqrMerchantId: e.target.value }))}
+                placeholder="e.g. 001234567"
                 className={inputCls}
               />
             </div>
           </div>
 
           <div>
-            <label className={labelCls}>Merchant Token / API Key</label>
-            <SecretInput
-              value={form.khqrMerchantToken}
-              onChange={(e) => setForm((p) => ({ ...p, khqrMerchantToken: e.target.value }))}
-              placeholder="eyJhbGciOi..."
+            <label className={labelCls}>Merchant Name</label>
+            <input
+              value={form.khqrMerchantName}
+              onChange={(e) => setForm((p) => ({ ...p, khqrMerchantName: e.target.value }))}
+              placeholder="Computer Store KH"
+              className={inputCls}
             />
           </div>
 
-          <div>
-            <label className={labelCls}>Webhook Secret</label>
-            <SecretInput
-              value={form.khqrWebhookSecret}
-              onChange={(e) => setForm((p) => ({ ...p, khqrWebhookSecret: e.target.value }))}
-              placeholder="whsec_..."
-            />
+          {/* Multiple API Keys */}
+          <div className="space-y-3 pt-1">
+            <div className="flex items-center justify-between">
+              <label className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+                {isKm ? 'API Keys' : 'Bakong API Keys'}
+              </label>
+              <button
+                type="button"
+                onClick={() =>
+                  setForm((p) => {
+                    const nextNum = (p.khqrApiKeys?.length || 0) + 1;
+                    return {
+                      ...p,
+                      khqrApiKeys: [
+                        ...(p.khqrApiKeys || []),
+                        { id: `key_${Date.now()}_${nextNum}`, label: `API Key ${nextNum}`, key: '' },
+                      ],
+                    };
+                  })
+                }
+                className="inline-flex items-center gap-1 rounded-lg border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/50 px-2.5 py-1 text-xs font-semibold text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/50 transition"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                {isKm ? 'បន្ថែម API Key' : 'Add API Key'}
+              </button>
+            </div>
+
+            <div className="space-y-2.5">
+              {(form.khqrApiKeys || []).map((item, idx) => (
+                <div key={item.id || idx} className="flex items-center gap-2">
+                  <div className="flex-1 min-w-0">
+                    <SecretInput
+                      value={item.key}
+                      onChange={(e) =>
+                        setForm((p) => ({
+                          ...p,
+                          khqrApiKeys: p.khqrApiKeys.map((k, i) =>
+                            i === idx ? { ...k, key: e.target.value } : k
+                          ),
+                        }))
+                      }
+                      placeholder="eyJhbGciOi..."
+                    />
+                  </div>
+                  {(form.khqrApiKeys || []).length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setForm((p) => ({
+                          ...p,
+                          khqrApiKeys: p.khqrApiKeys.filter((_, i) => i !== idx),
+                        }))
+                      }
+                      className="p-2 rounded-xl border border-slate-200 dark:border-slate-700 text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/50 transition shrink-0"
+                      title="Remove API Key"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
           </div>
         </Card>
 
         {/* ABA PayWay */}
-        <Card className="p-6 space-y-4">
+        <Card className="p-5 sm:p-6 space-y-4 h-full flex flex-col">
           <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
             <div className="flex items-center gap-3">
               <span className="h-10 w-10 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 flex items-center justify-center">
@@ -238,41 +286,18 @@ export function PaymentSettingsPage() {
             <Toggle checked={Boolean(form.abaEnabled)} onChange={(v) => setForm((p) => ({ ...p, abaEnabled: v }))} />
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-            <div>
-              <label className={labelCls}>Merchant ID</label>
-              <input
-                value={form.abaMerchantId}
-                onChange={(e) => setForm((p) => ({ ...p, abaMerchantId: e.target.value }))}
-                placeholder="ec000001"
-                className={inputCls}
-              />
-            </div>
-            <div>
-              <label className={labelCls}>Environment</label>
-              <select
-                value={form.abaMode}
-                onChange={(e) => setForm((p) => ({ ...p, abaMode: e.target.value }))}
-                className={inputCls}
-              >
-                <option value="sandbox">Sandbox</option>
-                <option value="production">Production</option>
-              </select>
-            </div>
-          </div>
-
           <div>
-            <label className={labelCls}>PayWay API URL</label>
+            <label className={labelCls}>Merchant ID</label>
             <input
-              value={form.abaApiUrl}
-              onChange={(e) => setForm((p) => ({ ...p, abaApiUrl: e.target.value }))}
-              placeholder="https://checkout-sandbox.payway.com.kh/..."
+              value={form.abaMerchantId}
+              onChange={(e) => setForm((p) => ({ ...p, abaMerchantId: e.target.value }))}
+              placeholder="ec000001"
               className={inputCls}
             />
           </div>
 
           <div>
-            <label className={labelCls}>Public / API Key</label>
+            <label className={labelCls}>API Key</label>
             <SecretInput
               value={form.abaApiKey}
               onChange={(e) => setForm((p) => ({ ...p, abaApiKey: e.target.value }))}
@@ -281,7 +306,7 @@ export function PaymentSettingsPage() {
           </div>
 
           <div>
-            <label className={labelCls}>Secret / RSA Hash Key</label>
+            <label className={labelCls}>Secret Key</label>
             <SecretInput
               value={form.abaSecretKey}
               onChange={(e) => setForm((p) => ({ ...p, abaSecretKey: e.target.value }))}

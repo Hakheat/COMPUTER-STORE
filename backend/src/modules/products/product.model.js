@@ -1,7 +1,7 @@
 export function formatProduct(product, extras = {}) {
   return {
     ...product,
-    effectivePrice: product.discountPrice ?? product.sellingPrice,
+    effectivePrice: Number(product.discountPrice) > 0 ? Number(product.discountPrice) : Number(product.sellingPrice),
     ...extras,
   };
 }

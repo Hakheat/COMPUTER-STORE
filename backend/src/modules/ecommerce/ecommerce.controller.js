@@ -1,15 +1,38 @@
 import { getDatabase } from '../../database/index.js';
+import { appConfig } from '../../config/app.config.js';
 import { cacheService } from '../../common/cache/cache.service.js';
+import { ORDER_STATUS, PAYMENT_METHODS, PAYMENT_STATUS } from '../../common/constants/index.js';
 import { NotFoundError } from '../../common/exceptions/app.error.js';
-import { paginate, sendSuccess } from '../../common/helpers/response.helper.js';
+import { convertUsdToKhr, nowIso, paginate, sendSuccess } from '../../common/helpers/response.helper.js';
+import { bakongAdapter } from '../../integrations/bakong/bakong.adapter.js';
+import { telegramAdapter } from '../../integrations/telegram/telegram.adapter.js';
 import { existingWebsiteAdapter } from '../../integrations/existing-website/website.adapter.js';
 import { createOrderTransaction } from '../orders/order.routes.js';
 
 export const ecommerceController = {
   async getCatalog(req, res) {
+    const queryKey = JSON.stringify({
+      search: String(req.query.search || '').trim().toLowerCase(),
+      categoryId: req.query.categoryId || '',
+      brandId: req.query.brandId || '',
+      featured: req.query.featured || '',
+      page: req.query.page || '',
+      limit: req.query.limit || '',
+    });
+    const cacheKey = `web:catalog:${queryKey}`;
+    const cached = await cacheService.get(cacheKey);
+    res.setHeader('Cache-Control', 'public, max-age=30, stale-while-revalidate=60');
+    if (cached) {
+      res.setHeader('X-Cache', 'HIT');
+      return sendSuccess(res, cached.items, 'OK', 200, cached.meta);
+    }
+
     const db = getDatabase();
-    let products = await db.findAll('products', (p) => p.status === 'active');
-    const inventory = await db.findAll('inventory');
+    let [products, inventory] = await Promise.all([
+      db.findAll('products', (p) => p.status === 'active'),
+      db.findAll('inventory'),
+    ]);
+
     const search = String(req.query.search || '').trim().toLowerCase();
     if (search) {
       products = products.filter(
@@ -20,10 +43,15 @@ export const ecommerceController = {
     if (req.query.brandId) products = products.filter((p) => p.brandId === req.query.brandId);
     if (req.query.featured === 'true') products = products.filter((p) => p.featured);
 
+    // O(n) stock lookup map instead of O(n^2) nested filter
+    const stockByProduct = new Map();
+    for (const row of inventory) {
+      const avail = Math.max(0, Number(row.quantity || 0) - Number(row.reservedQuantity || 0));
+      stockByProduct.set(row.productId, (stockByProduct.get(row.productId) || 0) + avail);
+    }
+
     const mapped = products.map((p) => {
-      const available = inventory
-        .filter((i) => i.productId === p.id)
-        .reduce((s, row) => s + Math.max(0, row.quantity - row.reservedQuantity), 0);
+      const available = stockByProduct.get(p.id) || 0;
       return {
         ...existingWebsiteAdapter.mapProductForStorefront(p),
         categoryId: p.categoryId,
@@ -41,16 +69,32 @@ export const ecommerceController = {
     });
 
     const { items, meta } = paginate(mapped, req.query);
+    await cacheService.set(cacheKey, { items, meta }, 30);
+    res.setHeader('X-Cache', 'MISS');
     return sendSuccess(res, items, 'OK', 200, meta);
   },
 
   async getProductById(req, res) {
+    const cacheKey = `web:product:${req.params.id}`;
+    const cached = await cacheService.get(cacheKey);
+    res.setHeader('Cache-Control', 'public, max-age=30, stale-while-revalidate=60');
+    if (cached) {
+      res.setHeader('X-Cache', 'HIT');
+      return sendSuccess(res, cached);
+    }
     const db = getDatabase();
     const product = await db.findById('products', req.params.id);
     if (!product || product.status !== 'active') throw new NotFoundError('Product not found');
     const inventory = await db.findAll('inventory', (i) => i.productId === product.id);
     const availableStock = inventory.reduce((s, row) => s + Math.max(0, row.quantity - row.reservedQuantity), 0);
-    return sendSuccess(res, { ...product, effectivePrice: product.discountPrice ?? product.sellingPrice, availableStock });
+    const result = {
+      ...product,
+      effectivePrice: Number(product.discountPrice) > 0 ? Number(product.discountPrice) : Number(product.sellingPrice),
+      availableStock,
+    };
+    await cacheService.set(cacheKey, result, 30);
+    res.setHeader('X-Cache', 'MISS');
+    return sendSuccess(res, result);
   },
 
   async getCategories(_req, res) {
@@ -307,6 +351,80 @@ export const ecommerceController = {
       },
       userId: 'web_guest',
     });
+
+    if (req.body.paymentMethod === PAYMENT_METHODS.KHQR && Number(order.totalUsd) > 0) {
+      const paySettings = await db.findById('paymentSettings', 'default');
+      const khqr = await bakongAdapter.generateKhqrPayment({
+        orderNumber: order.orderNumber,
+        amountUsd: order.totalUsd,
+        settings: paySettings,
+      });
+      const amountKhr = convertUsdToKhr(order.totalUsd, appConfig.khrExchangeRate);
+      const payment = await db.insert('payments', {
+        orderId: order.id,
+        method: PAYMENT_METHODS.KHQR,
+        amountUsd: order.totalUsd,
+        amountKhr,
+        reference: khqr.reference,
+        md5: khqr.md5,
+        qrPayload: khqr.qrPayload,
+        mode: khqr.mode,
+        status: PAYMENT_STATUS.PENDING,
+      });
+      return sendSuccess(
+        res,
+        {
+          ...order,
+          khqr: {
+            ...khqr,
+            paymentId: payment.id,
+            amountKhr,
+            orderNumber: order.orderNumber,
+          },
+        },
+        'Order placed — scan KHQR to pay',
+        201
+      );
+    }
+
     return sendSuccess(res, order, 'Order placed successfully', 201);
+  },
+
+  async checkPublicKhqr(req, res) {
+    const db = getDatabase();
+    const md5 = String(req.body.md5 || '').trim();
+    const paySettings = await db.findById('paymentSettings', 'default');
+    const verification = await bakongAdapter.verifyTransaction({
+      reference: md5,
+      settings: paySettings,
+      strict: true,
+    });
+
+    if (verification.verified) {
+      const payment = req.body.paymentId
+        ? await db.findById('payments', req.body.paymentId)
+        : await db.findOne('payments', (p) => p.md5 === md5);
+      if (payment && payment.status !== PAYMENT_STATUS.VERIFIED) {
+        await db.update('payments', payment.id, {
+          status: PAYMENT_STATUS.VERIFIED,
+          verifiedAt: verification.verifiedAt || nowIso(),
+          verifiedBy: 'bakong_open_api',
+          mode: verification.mode,
+        });
+        const order = await db.findById('orders', payment.orderId);
+        if (order) {
+          await db.update('orders', order.id, {
+            paymentStatus: PAYMENT_STATUS.VERIFIED,
+            status: order.status === ORDER_STATUS.PENDING ? ORDER_STATUS.CONFIRMED : order.status,
+          });
+          await telegramAdapter.sendMessage({
+            event: 'payment_confirmed',
+            text: `✅ *Website KHQR Paid!*\nOrder: \`${order.orderNumber}\`\nAmount: *$${Number(order.totalUsd).toFixed(2)}*\nRef: \`${payment.reference}\``,
+          }).catch(() => null);
+        }
+      }
+    }
+
+    return sendSuccess(res, verification);
   },
 };

@@ -6,7 +6,6 @@ import {
   Plus,
   Minus,
   Trash2,
-  CreditCard,
   Banknote,
   QrCode,
   CheckCircle2,
@@ -15,6 +14,7 @@ import {
 import { apiClient, getApiErrorMessage } from '../../services/api/client.js';
 import { useApp } from '../../contexts/AppContext.jsx';
 import { Badge, Button, Card, EmptyState, ErrorState } from '../../components/ui/index.jsx';
+import { KhqrModal } from '../../components/ui/KhqrModal.jsx';
 
 function PosGridSkeleton() {
   return (
@@ -39,7 +39,6 @@ function PosGridSkeleton() {
 const PAYMENT_OPTIONS = [
   { id: 'cash_at_store', label: 'Cash', icon: Banknote },
   { id: 'khqr_bakong', label: 'KHQR', icon: QrCode },
-  { id: 'payment_gateway', label: 'Card', icon: CreditCard },
 ];
 
 const KHR_RATE = Number(import.meta.env.VITE_KHR_EXCHANGE_RATE || 4100);
@@ -52,6 +51,8 @@ export function PosPage() {
   const [paymentMethod, setPaymentMethod] = useState('cash_at_store');
   const [basket, setBasket] = useState([]);
   const [receipt, setReceipt] = useState(null);
+  const [khqrSession, setKhqrSession] = useState(null);
+  const [generatingQr, setGeneratingQr] = useState(false);
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
@@ -115,19 +116,20 @@ export function PosPage() {
     [basket]
   );
 
-  async function completeSale() {
+  async function finalizeSale() {
     if (basket.length === 0) return;
     setError('');
     setSubmitting(true);
     try {
       const { data: res } = await apiClient.post('/pos/sync-sale', {
-        externalTransactionId: `POS-UI-${Date.now()}`,
+        externalTransactionId: khqrSession?.reference || `POS-UI-${Date.now()}`,
         branchId: 'br_pp_hq',
         warehouseId: 'wh_pp_main',
         items: basket.map((i) => ({ productId: i.id, quantity: i.quantity })),
         paymentMethod,
       });
       setReceipt(res.data);
+      setKhqrSession(null);
       setBasket([]);
       qc.invalidateQueries({ queryKey: ['pos-products'] });
       qc.invalidateQueries({ queryKey: ['inventory'] });
@@ -138,6 +140,31 @@ export function PosPage() {
     } finally {
       setSubmitting(false);
     }
+  }
+
+  async function completeSale() {
+    if (basket.length === 0) return;
+    if (paymentMethod === 'khqr_bakong') {
+      if (totalUsd <= 0) {
+        setError('Total amount must be greater than $0.00 to generate KHQR.');
+        return;
+      }
+      setError('');
+      setGeneratingQr(true);
+      try {
+        const { data: res } = await apiClient.post('/payments/khqr/generate', {
+          amountUsd: totalUsd,
+          orderNumber: `POS-${Date.now().toString().slice(-6)}`,
+        });
+        setKhqrSession(res.data);
+      } catch (err) {
+        setError(getApiErrorMessage(err));
+      } finally {
+        setGeneratingQr(false);
+      }
+      return;
+    }
+    await finalizeSale();
   }
 
   return (
@@ -325,7 +352,7 @@ export function PosPage() {
 
             {/* Payment Method */}
             <div className="border-t border-slate-100 dark:border-slate-800 pt-4 mt-4 space-y-3">
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-2 gap-2">
                 {PAYMENT_OPTIONS.map(({ id, label, icon: Icon }) => (
                   <button
                     key={id}
@@ -355,16 +382,30 @@ export function PosPage() {
               </div>
 
               <Button
-                disabled={basket.length === 0 || submitting}
+                disabled={basket.length === 0 || submitting || generatingQr}
                 onClick={completeSale}
                 className="w-full py-2.5 text-sm font-semibold"
               >
-                {submitting ? 'Processing...' : `Complete ${PAYMENT_OPTIONS.find((p) => p.id === paymentMethod)?.label} Sale`}
+                {generatingQr
+                  ? 'Generating KHQR...'
+                  : submitting
+                  ? 'Processing...'
+                  : paymentMethod === 'khqr_bakong'
+                  ? `Generate KHQR (${formatMoney(totalUsd)})`
+                  : `Complete ${PAYMENT_OPTIONS.find((p) => p.id === paymentMethod)?.label} Sale`}
               </Button>
             </div>
           </Card>
         </div>
       </div>
+
+      <KhqrModal
+        open={Boolean(khqrSession)}
+        khqr={khqrSession}
+        confirming={submitting}
+        onClose={() => setKhqrSession(null)}
+        onConfirmed={finalizeSale}
+      />
     </div>
   );
 }

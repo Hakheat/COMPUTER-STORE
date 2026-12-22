@@ -73,19 +73,19 @@ export function StoreLayout() {
   const { data: categories = [] } = useQuery({
     queryKey: ['public-categories'],
     queryFn: async () => (await apiClient.get('/ecommerce/categories')).data.data,
-    staleTime: 60_000,
+    staleTime: 5 * 60_000,
   });
 
   const { data: products = [] } = useQuery({
     queryKey: ['public-products-suggest'],
     queryFn: async () => (await apiClient.get('/ecommerce/products')).data.data,
-    staleTime: 60_000,
+    staleTime: 5 * 60_000,
   });
 
   const { data: branding } = useQuery({
     queryKey: ['public-branding'],
     queryFn: async () => (await apiClient.get('/ecommerce/branding')).data.data,
-    staleTime: 60_000,
+    staleTime: 5 * 60_000,
   });
 
   const siteName = branding?.siteName || 'COMPUTER STORE';
