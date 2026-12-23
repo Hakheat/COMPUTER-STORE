@@ -1,5 +1,6 @@
 import { getDatabase } from '../../database/index.js';
 import { cacheService } from '../../common/cache/cache.service.js';
+import { resolveBranchScope } from '../../common/helpers/branch-scope.helper.js';
 import { appConfig } from '../../config/app.config.js';
 import { ORDER_STATUS, PAYMENT_METHODS, PAYMENT_STATUS } from '../../common/constants/index.js';
 import { ConflictError, NotFoundError } from '../../common/exceptions/app.error.js';
@@ -98,20 +99,78 @@ export const paymentController = {
   },
 
   async list(req, res) {
-    const db = getDatabase();
-    let payments = await db.findAll('payments');
+    const branchScope = resolveBranchScope(req);
+    const page = Math.max(1, Number(req.query.page) || 1);
+    const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 10));
     const search = String(req.query.search || '').trim().toLowerCase();
+    const method = String(req.query.method || '').trim();
+    const status = String(req.query.status || '').trim();
+    const orderId = String(req.query.orderId || '').trim();
+
+    const cacheKey = `payments:list:${JSON.stringify({
+      page,
+      limit,
+      search,
+      method,
+      status,
+      orderId,
+      branchScope: branchScope.cacheKey(),
+    })}`;
+    const cached = await cacheService.get(cacheKey);
+    res.setHeader('X-Cache-Mode', cacheService.mode);
+    if (cached) {
+      res.setHeader('X-Cache', 'HIT');
+      return sendSuccess(res, cached.items, 'OK', 200, cached.meta);
+    }
+
+    const db = getDatabase();
+    const [allPayments, allOrders, allBranches] = await Promise.all([
+      db.findAll('payments'),
+      db.findAll('orders'),
+      db.findAll('branches'),
+    ]);
+    const activeBranchObj = branchScope.activeBranchId
+      ? allBranches.find((b) => b.id === branchScope.activeBranchId)
+      : null;
+    const isSharedRevenue =
+      !branchScope.isSuperAdmin &&
+      activeBranchObj?.revenueMode === 'shared';
+    const orderBranchMap = new Map(allOrders.map((o) => [o.id, o.branchId]));
+
+    let payments = allPayments.filter((p) => {
+      if (isSharedRevenue) return true;
+      const bId = orderBranchMap.get(p.orderId);
+      if (!bId) return branchScope.isSuperAdmin;
+      return branchScope.matches(bId);
+    });
+
+    const summary = {
+      total: payments.length,
+      verifiedVolume: Number(
+        payments
+          .filter((p) => p.status === 'verified')
+          .reduce((s, p) => s + Number(p.amountUsd || 0), 0)
+          .toFixed(2)
+      ),
+      pending: payments.filter((p) => p.status === 'pending').length,
+      refunded: payments.filter((p) => p.status === 'refunded').length,
+    };
+
     if (search) {
       payments = payments.filter((p) =>
         `${p.reference} ${p.orderId} ${p.method} ${p.mode || ''}`.toLowerCase().includes(search)
       );
     }
-    if (req.query.method) payments = payments.filter((p) => p.method === req.query.method);
-    if (req.query.status) payments = payments.filter((p) => p.status === req.query.status);
-    if (req.query.orderId) payments = payments.filter((p) => p.orderId === req.query.orderId);
+    if (method) payments = payments.filter((p) => p.method === method);
+    if (status) payments = payments.filter((p) => p.status === status);
+    if (orderId) payments = payments.filter((p) => p.orderId === orderId);
     payments.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
-    const { items, meta } = paginate(payments, req.query);
-    return sendSuccess(res, items, 'OK', 200, meta);
+
+    const { items, meta } = paginate(payments, { page, limit });
+    const enrichedMeta = { ...meta, summary };
+    await cacheService.set(cacheKey, { items, meta: enrichedMeta }, 30);
+    res.setHeader('X-Cache', 'MISS');
+    return sendSuccess(res, items, 'OK', 200, enrichedMeta);
   },
 
   async create(req, res) {
@@ -141,6 +200,7 @@ export const paymentController = {
       status: PAYMENT_STATUS.PENDING,
     });
 
+    await cacheService.invalidatePrefix('payments:list:');
     return sendSuccess(res, payment, 'Payment initiated', 201);
   },
 
@@ -203,14 +263,22 @@ export const paymentController = {
         });
       }
 
-      await telegramAdapter.sendMessage({
-        eventType: 'payment_confirmed',
-        text: `[Payment Verified] Ref: ${payment.reference} - $${payment.amountUsd.toFixed(2)}`,
-      });
+      telegramAdapter
+        .sendMessage({
+          eventType: 'payment_confirmed',
+          text: `[Payment Verified] Ref: ${payment.reference} - $${payment.amountUsd.toFixed(2)}`,
+        })
+        .catch(() => null);
 
       return { payment: updated, verified: true, verification };
     });
 
+    await Promise.all([
+      cacheService.invalidatePrefix('payments:list:'),
+      cacheService.invalidatePrefix('orders:'),
+      cacheService.invalidatePrefix('dashboard:'),
+      cacheService.invalidatePrefix('reports:'),
+    ]);
     await logAudit({ req, action: 'payments.verify', module: 'payments', entityId: req.params.id });
     return sendSuccess(res, result, result.verified ? 'Payment verified' : 'Payment not yet confirmed');
   },
@@ -234,6 +302,12 @@ export const paymentController = {
       });
       return refunded;
     });
+    await Promise.all([
+      cacheService.invalidatePrefix('payments:list:'),
+      cacheService.invalidatePrefix('orders:'),
+      cacheService.invalidatePrefix('dashboard:'),
+      cacheService.invalidatePrefix('reports:'),
+    ]);
     await logAudit({ req, action: 'payments.refund', module: 'payments', entityId: updated.id });
     return sendSuccess(res, updated, 'Payment refunded');
   },

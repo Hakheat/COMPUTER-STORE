@@ -7,6 +7,7 @@ import { StoreLayout } from './layouts/StoreLayout.jsx';
 import { AdminLayout } from './layouts/AdminLayout.jsx';
 import { TopLoader } from './components/ui/TopLoader.jsx';
 import { StorefrontPage } from './features/ecommerce/StorefrontPage.jsx';
+import { ProductDetailPage } from './features/ecommerce/ProductDetailPage.jsx';
 import { CartPage } from './features/ecommerce/CartPage.jsx';
 import { ContactPage } from './features/ecommerce/ContactPage.jsx';
 import { LoginPage } from './features/auth/LoginPage.jsx';
@@ -27,10 +28,12 @@ import { TelegramPage } from './features/telegram/TelegramPage.jsx';
 import { TelegramShopBotPage } from './features/telegram/TelegramShopBotPage.jsx';
 import { ReportsPage } from './features/reports/ReportsPage.jsx';
 import { SettingsPage } from './features/settings/SettingsPage.jsx';
+import { ProfileAppearancePage } from './features/settings/ProfileAppearancePage.jsx';
 import { BrandingPage } from './features/settings/BrandingPage.jsx';
 import { ContactSettingsPage } from './features/settings/ContactSettingsPage.jsx';
 import { SocialLinksPage } from './features/settings/SocialLinksPage.jsx';
 import { UsersPage } from './features/users/UsersPage.jsx';
+import { BranchesPage } from './features/branches/BranchesPage.jsx';
 import { RolesPermissionsPage } from './features/users/RolesPermissionsPage.jsx';
 import { RoleCreatePage } from './features/users/RoleCreatePage.jsx';
 import { HeroSliderPage } from './features/web-manager/HeroSliderPage.jsx';
@@ -62,6 +65,7 @@ export default function App() {
             <Routes>
               <Route element={<StoreLayout />}>
                 <Route path="/" element={<StorefrontPage />} />
+                <Route path="/products/:id" element={<ProductDetailPage />} />
                 <Route path="/cart" element={<CartPage />} />
                 <Route path="/contact" element={<ContactPage />} />
               </Route>
@@ -93,10 +97,12 @@ export default function App() {
                 <Route path="/admin/telegram-shop" element={<TelegramShopBotPage />} />
                 <Route path="/admin/reports" element={<ReportsPage />} />
                 <Route path="/admin/settings" element={<SettingsPage />} />
+                <Route path="/admin/profile" element={<ProfileAppearancePage />} />
                 <Route path="/admin/settings/branding" element={<BrandingPage />} />
                 <Route path="/admin/settings/contact" element={<ContactSettingsPage />} />
                 <Route path="/admin/settings/social-links" element={<SocialLinksPage />} />
                 <Route path="/admin/users" element={<UsersPage />} />
+                <Route path="/admin/branches" element={<BranchesPage />} />
                 <Route path="/admin/roles" element={<RolesPermissionsPage />} />
                 <Route path="/admin/roles/new" element={<RoleCreatePage />} />
                 <Route path="/admin/web-manager/hero-slider" element={<HeroSliderPage />} />

@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, Outlet, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { ShoppingCart, Sun, Moon } from 'lucide-react';
+import { ShoppingCart, Sun, Moon, X } from 'lucide-react';
 import { apiClient } from '../services/api/client.js';
 import { useApp } from '../contexts/AppContext.jsx';
 import { FloatingSocialBar } from '../components/ui/FloatingSocialBar.jsx';
@@ -47,6 +47,7 @@ export function StoreLayout() {
 
   const urlSearch = searchParams.get('search') || '';
   const activeCategory = searchParams.get('categoryId') || '';
+  const isProductDetail = location.pathname.startsWith('/products/');
 
   const [searchInput, setSearchInput] = useState(urlSearch);
   const [scrolled, setScrolled] = useState(false);
@@ -65,6 +66,33 @@ export function StoreLayout() {
   const itemRefs = useRef({});
 
   const cartCount = cart.reduce((s, i) => s + i.quantity, 0);
+  const lastTrackedRef = useRef({ path: '', at: 0 });
+
+  useEffect(() => {
+    const fullPath = `${location.pathname}${location.search}`;
+    const now = Date.now();
+    // Deduplicate rapid duplicate mounts (e.g. React StrictMode)
+    if (lastTrackedRef.current.path === fullPath && now - lastTrackedRef.current.at < 2000) {
+      return;
+    }
+    lastTrackedRef.current = { path: fullPath, at: now };
+
+    let visitorId = '';
+    try {
+      visitorId = localStorage.getItem('ep_vid') || '';
+      if (!visitorId) {
+        visitorId =
+          typeof crypto !== 'undefined' && crypto.randomUUID
+            ? crypto.randomUUID()
+            : `v_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+        localStorage.setItem('ep_vid', visitorId);
+      }
+    } catch {
+      visitorId = '';
+    }
+
+    apiClient.post('/ecommerce/track-view', { visitorId, path: fullPath }).catch(() => null);
+  }, [location.pathname, location.search]);
 
   useEffect(() => {
     setSearchInput(urlSearch);
@@ -123,31 +151,37 @@ export function StoreLayout() {
     return (v ? pool.filter((s) => s.toLowerCase().includes(v)) : pool.slice(0, 6)).slice(0, 6);
   }, [products, searchInput]);
 
-  /* ---------- Smart sticky header (shrinks + hides on scroll down) ---------- */
+  /* ---------- Smart sticky header (stable height, hides smoothly on scroll down) ---------- */
   useEffect(() => {
     const HIDE_AFTER = 260;
     let currentHidden = false;
+    let lastVis = -1;
+    let ticking = false;
 
     const syncHdrVis = (hidden) => {
       const hdrEl = hdrRef.current;
-      const vis = hidden || !hdrEl ? 0 : Math.round(hdrEl.getBoundingClientRect().height);
-      document.documentElement.style.setProperty('--hdr-vis', `${vis}px`);
+      const vis = hidden || !hdrEl ? 0 : Math.round(hdrEl.offsetHeight);
+      if (vis !== lastVis) {
+        lastVis = vis;
+        document.documentElement.style.setProperty('--hdr-vis', `${vis}px`);
+      }
     };
 
-    const onScroll = () => {
+    const update = () => {
+      ticking = false;
       const y = window.scrollY;
       const dy = y - lastYRef.current;
-      setScrolled(y > 8);
+      setScrolled((prev) => (prev === (y > 8) ? prev : y > 8));
 
       const activeTag = document.activeElement?.tagName || '';
       const busy = menuOpen || (hdrRef.current?.contains(document.activeElement) && /INPUT/i.test(activeTag));
 
       let nextHidden = currentHidden;
       if (y <= HIDE_AFTER || busy) nextHidden = false;
-      else if (dy > 6) nextHidden = true;
-      else if (dy < -6) nextHidden = false;
+      else if (dy > 10) nextHidden = true;
+      else if (dy < -10) nextHidden = false;
 
-      if (Math.abs(dy) > 6) lastYRef.current = y;
+      if (Math.abs(dy) > 10) lastYRef.current = y;
       if (nextHidden !== currentHidden) {
         currentHidden = nextHidden;
         setHdrHidden(nextHidden);
@@ -156,17 +190,42 @@ export function StoreLayout() {
       syncHdrVis(nextHidden);
     };
 
+    const onScroll = () => {
+      if (!ticking) {
+        ticking = true;
+        requestAnimationFrame(update);
+      }
+    };
+
+    const onResize = () => syncHdrVis(currentHidden);
+
     window.addEventListener('scroll', onScroll, { passive: true });
-    window.addEventListener('resize', () => syncHdrVis(currentHidden));
+    window.addEventListener('resize', onResize);
     let ro;
     if (window.ResizeObserver && hdrRef.current) {
       ro = new ResizeObserver(() => syncHdrVis(currentHidden));
       ro.observe(hdrRef.current);
     }
-    onScroll();
+    update();
     return () => {
       window.removeEventListener('scroll', onScroll);
+      window.removeEventListener('resize', onResize);
       if (ro) ro.disconnect();
+    };
+  }, [menuOpen]);
+
+  /* ---------- Lock body scroll & ESC close for mobile drawer ---------- */
+  useEffect(() => {
+    if (!menuOpen) return undefined;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') setMenuOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
     };
   }, [menuOpen]);
 
@@ -204,7 +263,8 @@ export function StoreLayout() {
     };
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
-  });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeCategory, location.pathname]);
 
   function getActiveKey() {
     if (location.pathname === '/contact') return 'contact';
@@ -259,11 +319,11 @@ export function StoreLayout() {
     <div className="min-h-screen flex flex-col bg-white dark:bg-slate-950">
       <header
         ref={hdrRef}
-        className={`cc-header ${scrolled ? 'scrolled' : ''} ${hdrHidden ? 'hide' : ''} ${menuOpen ? 'menu-open' : ''}`}
+        className={`cc-header ${scrolled ? 'scrolled' : ''} ${hdrHidden && !isProductDetail ? 'hide' : ''} ${menuOpen ? 'menu-open' : ''}`}
         id="hdr"
       >
         {/* ============ TOP BAR ============ */}
-        <div className="cc-top">
+        <div className={`cc-top ${isProductDetail ? 'border-b border-slate-200/80 dark:border-slate-800' : ''}`}>
           <div className="cc-wrap">
             {/* Brand */}
             <Link className="cc-brand" to="/" aria-label={`${siteName} home`}>
@@ -296,7 +356,6 @@ export function StoreLayout() {
               )}
               <span className="cc-brand-text">
                 <b>{siteName}</b>
-                {siteSubtitle && <small>{siteSubtitle}</small>}
               </span>
             </Link>
 
@@ -421,109 +480,132 @@ export function StoreLayout() {
                 {dark ? <Sun className="h-[18px] w-[18px]" /> : <Moon className="h-[18px] w-[18px]" />}
               </button>
 
-              <button
-                type="button"
-                className="cc-burger"
-                aria-label="Menu"
-                aria-expanded={menuOpen}
-                aria-controls="cc-menu"
-                onClick={() => setMenuOpen((o) => !o)}
-              >
-                <i />
-                <i />
-                <i />
-              </button>
+              {!isProductDetail && (
+                <button
+                  type="button"
+                  className="cc-burger"
+                  aria-label="Menu"
+                  aria-expanded={menuOpen}
+                  aria-controls="cc-menu"
+                  onClick={() => setMenuOpen((o) => !o)}
+                >
+                  <i />
+                  <i />
+                  <i />
+                </button>
+              )}
             </div>
           </div>
         </div>
 
-        {/* ============ NAV ============ */}
-        <nav className="cc-nav" aria-label="Main">
-          <div className="cc-wrap">
-            <ul
-              className="cc-menu"
-              id="cc-menu"
-              ref={menuRef}
-              onPointerLeave={() => {
-                inkTimerRef.current = setTimeout(() => moveInk(getActiveKey()), 120);
-              }}
-              onBlur={() => {
-                inkTimerRef.current = setTimeout(() => moveInk(getActiveKey()), 120);
-              }}
-            >
-              {navItems.map((item) => {
-                const isActive = getActiveKey() === item.key;
-                if (item.type === 'route') {
-                  return (
-                    <li key={item.key}>
-                      <Link
-                        ref={(el) => {
-                          if (el) itemRefs.current[item.key] = el;
-                        }}
-                        to={item.to}
-                        className={isActive ? 'active' : ''}
-                        aria-current={isActive ? 'page' : undefined}
-                        onPointerEnter={() => {
-                          clearTimeout(inkTimerRef.current);
-                          moveInk(item.key);
-                        }}
-                        onFocus={() => moveInk(item.key)}
-                        onClick={() => setMenuOpen(false)}
-                      >
-                        {item.label}
-                      </Link>
-                    </li>
-                  );
-                }
+        {/* ============ NAV (hidden on product detail page) ============ */}
+        {!isProductDetail && (
+          <>
+            <div
+              className={`cc-nav-backdrop ${menuOpen ? 'open' : ''}`}
+              aria-hidden="true"
+              onClick={() => setMenuOpen(false)}
+            />
+            <nav className="cc-nav" aria-label="Main">
+              <div className="cc-drawer-head">
+                <b>{lang === 'km' ? 'ម៉ឺនុយ' : 'Menu'}</b>
+                <button
+                  type="button"
+                  onClick={() => setMenuOpen(false)}
+                  aria-label="Close menu"
+                  className="cc-drawer-close"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <div className="cc-wrap">
+                <ul
+                  className="cc-menu"
+                  id="cc-menu"
+                  ref={menuRef}
+                  onPointerLeave={() => {
+                    inkTimerRef.current = setTimeout(() => moveInk(getActiveKey()), 120);
+                  }}
+                  onBlur={() => {
+                    inkTimerRef.current = setTimeout(() => moveInk(getActiveKey()), 120);
+                  }}
+                >
+                  {navItems.map((item, idx) => {
+                    const isActive = getActiveKey() === item.key;
+                    const itemStyle = { '--i': idx };
+                    if (item.type === 'route') {
+                      return (
+                        <li key={item.key} style={itemStyle}>
+                          <Link
+                            ref={(el) => {
+                              if (el) itemRefs.current[item.key] = el;
+                            }}
+                            to={item.to}
+                            className={isActive ? 'active' : ''}
+                            aria-current={isActive ? 'page' : undefined}
+                            onPointerEnter={() => {
+                              clearTimeout(inkTimerRef.current);
+                              moveInk(item.key);
+                            }}
+                            onFocus={() => moveInk(item.key)}
+                            onClick={() => setMenuOpen(false)}
+                          >
+                            {item.label}
+                          </Link>
+                        </li>
+                      );
+                    }
 
-                if (item.type === 'link') {
-                  return (
-                    <li key={item.key}>
-                      <a
-                        ref={(el) => {
-                          if (el) itemRefs.current[item.key] = el;
-                        }}
-                        href={item.href}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        onPointerEnter={() => {
-                          clearTimeout(inkTimerRef.current);
-                          moveInk(item.key);
-                        }}
-                        onFocus={() => moveInk(item.key)}
-                        onClick={() => setMenuOpen(false)}
-                      >
-                        {item.label}
-                      </a>
-                    </li>
-                  );
-                }
+                    if (item.type === 'link') {
+                      return (
+                        <li key={item.key} style={itemStyle}>
+                          <a
+                            ref={(el) => {
+                              if (el) itemRefs.current[item.key] = el;
+                            }}
+                            href={item.href}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onPointerEnter={() => {
+                              clearTimeout(inkTimerRef.current);
+                              moveInk(item.key);
+                            }}
+                            onFocus={() => moveInk(item.key)}
+                            onClick={() => setMenuOpen(false)}
+                          >
+                            {item.label}
+                          </a>
+                        </li>
+                      );
+                    }
 
-                return (
-                  <li key={item.key}>
-                    <button
-                      type="button"
-                      ref={(el) => {
-                        if (el) itemRefs.current[item.key] = el;
-                      }}
-                      className={isActive ? 'active' : ''}
-                      aria-current={isActive ? 'page' : undefined}
-                      onPointerEnter={() => {
-                        clearTimeout(inkTimerRef.current);
-                        moveInk(item.key);
-                      }}
-                      onFocus={() => moveInk(item.key)}
-                      onClick={() => handleCategoryClick(item.id)}
-                    >
-                      {item.label}
-                    </button>
-                  </li>
-                );
-              })}
-              <li className="cc-ink hide" ref={inkRef} aria-hidden="true" />
-            </ul>
-          </div>
-        </nav>
+                    return (
+                      <li key={item.key} style={itemStyle}>
+                        <button
+                          type="button"
+                          ref={(el) => {
+                            if (el) itemRefs.current[item.key] = el;
+                          }}
+                          className={isActive ? 'active' : ''}
+                          aria-current={isActive ? 'page' : undefined}
+                          onPointerEnter={() => {
+                            clearTimeout(inkTimerRef.current);
+                            moveInk(item.key);
+                          }}
+                          onFocus={() => moveInk(item.key)}
+                          onClick={() => handleCategoryClick(item.id)}
+                        >
+                          {item.label}
+                        </button>
+                      </li>
+                    );
+                  })}
+                  <li className="cc-ink hide" ref={inkRef} aria-hidden="true" />
+                </ul>
+              </div>
+            </nav>
+          </>
+        )}
       </header>
 
       <main className="flex-1 w-full">

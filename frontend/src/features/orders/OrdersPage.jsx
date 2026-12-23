@@ -1,6 +1,6 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ShoppingBag,
   DollarSign,
@@ -15,11 +15,16 @@ import {
   Printer,
   Ban,
   Trash2,
+  ChevronLeft,
+  ChevronRight,
   X,
 } from 'lucide-react';
 import { apiClient, getApiErrorMessage } from '../../services/api/client.js';
 import { useApp } from '../../contexts/AppContext.jsx';
+import { useAuth } from '../../contexts/AuthContext.jsx';
 import { Badge, Button, Card, EmptyState, ErrorState, LoadingState } from '../../components/ui/index.jsx';
+
+const PAGE_SIZE = 10;
 
 const CHANNEL_META = {
   ecommerce: {
@@ -49,17 +54,68 @@ const NEXT_ACTION = {
 
 export function OrdersPage() {
   const { t, formatMoney } = useApp();
+  const { activeBranchId } = useAuth();
   const qc = useQueryClient();
   const [errorMsg, setErrorMsg] = useState('');
+  const [searchInput, setSearchInput] = useState('');
   const [search, setSearch] = useState('');
   const [channel, setChannel] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
+  const [page, setPage] = useState(1);
   const [detailOrder, setDetailOrder] = useState(null);
 
-  const { data: orders = [], isLoading, error } = useQuery({
-    queryKey: ['orders'],
-    queryFn: async () => (await apiClient.get('/orders', { params: { limit: 200 } })).data.data,
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setSearch(searchInput.trim());
+      setPage(1);
+    }, 260);
+    return () => clearTimeout(timer);
+  }, [searchInput]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [activeBranchId]);
+
+  const { data: ordersRes, isLoading, isFetching, error } = useQuery({
+    queryKey: ['orders', activeBranchId, page, PAGE_SIZE, search, channel, statusFilter],
+    queryFn: async () =>
+      (
+        await apiClient.get('/orders', {
+          params: {
+            page,
+            limit: PAGE_SIZE,
+            search: search || undefined,
+            channel: channel || undefined,
+            status: statusFilter || undefined,
+          },
+        })
+      ).data,
+    placeholderData: keepPreviousData,
+    staleTime: 25_000,
   });
+
+  const orders = ordersRes?.data || [];
+  const meta = ordersRes?.meta || {};
+  const stats = meta.summary || {
+    total: orders.length,
+    onlineCount: orders.filter((o) => o.channel === 'ecommerce').length,
+    posCount: orders.filter((o) => o.channel === 'pos').length,
+    revenue: 0,
+    inProgress: 0,
+    delivered: 0,
+  };
+  const total = Number(meta.total ?? orders.length);
+  const totalPages = Math.max(1, Number(meta.totalPages ?? Math.ceil(total / PAGE_SIZE)));
+  const currentPage = Math.min(page, totalPages);
+  const startItem = total === 0 ? 0 : (currentPage - 1) * PAGE_SIZE + 1;
+  const endItem = Math.min(total, currentPage * PAGE_SIZE);
+
+  const pageNumbers = [];
+  const maxBtns = 5;
+  let pStart = Math.max(1, currentPage - Math.floor(maxBtns / 2));
+  const pEnd = Math.min(totalPages, pStart + maxBtns - 1);
+  if (pEnd - pStart + 1 < maxBtns) pStart = Math.max(1, pEnd - maxBtns + 1);
+  for (let p = pStart; p <= pEnd; p += 1) pageNumbers.push(p);
 
   const updateStatus = useMutation({
     mutationFn: ({ id, status }) => apiClient.patch(`/orders/${id}/status`, { status }),
@@ -67,6 +123,7 @@ export function OrdersPage() {
       setErrorMsg('');
       qc.invalidateQueries({ queryKey: ['orders'] });
       qc.invalidateQueries({ queryKey: ['dashboard'] });
+      qc.invalidateQueries({ queryKey: ['reports'] });
     },
     onError: (err) => setErrorMsg(getApiErrorMessage(err)),
   });
@@ -77,39 +134,19 @@ export function OrdersPage() {
       setErrorMsg('');
       qc.invalidateQueries({ queryKey: ['orders'] });
       qc.invalidateQueries({ queryKey: ['dashboard'] });
+      qc.invalidateQueries({ queryKey: ['reports'] });
     },
     onError: (err) => setErrorMsg(getApiErrorMessage(err)),
   });
 
-  const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return orders.filter((o) => {
-      if (q) {
-        const itemsText = (o.items || []).map((i) => i.name).join(' ');
-        const hay = `${o.orderNumber} ${o.channel} ${o.paymentMethod || ''} ${itemsText}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      if (channel && o.channel !== channel) return false;
-      if (statusFilter && o.status !== statusFilter) return false;
-      return true;
-    });
-  }, [orders, search, channel, statusFilter]);
-
-  const stats = useMemo(() => {
-    const revenue = orders
-      .filter((o) => !['cancelled', 'refunded'].includes(o.status))
-      .reduce((s, o) => s + Number(o.totalUsd || 0), 0);
-    const pending = orders.filter((o) => ['pending', 'confirmed', 'processing', 'packed', 'shipped'].includes(o.status)).length;
-    const delivered = orders.filter((o) => o.status === 'delivered').length;
-    return { total: orders.length, revenue, pending, delivered };
-  }, [orders]);
-
-  const hasFilters = Boolean(search || channel || statusFilter);
+  const hasFilters = Boolean(searchInput || channel || statusFilter);
 
   function resetFilters() {
+    setSearchInput('');
     setSearch('');
     setChannel('');
     setStatusFilter('');
+    setPage(1);
   }
 
   const toneByStatus = {
@@ -124,9 +161,9 @@ export function OrdersPage() {
   };
 
   const statCards = [
-    { label: 'Total Orders', value: stats.total, sub: `${orders.filter((o) => o.channel === 'ecommerce').length} online · ${orders.filter((o) => o.channel === 'pos').length} POS`, icon: ShoppingBag, tone: 'bg-blue-50 text-blue-600 dark:bg-blue-950/60 dark:text-blue-400' },
+    { label: 'Total Orders', value: stats.total, sub: `${stats.onlineCount || 0} online · ${stats.posCount || 0} POS`, icon: ShoppingBag, tone: 'bg-blue-50 text-blue-600 dark:bg-blue-950/60 dark:text-blue-400' },
     { label: 'Total Revenue', value: formatMoney(stats.revenue), sub: 'Verified & active orders', icon: DollarSign, tone: 'bg-emerald-50 text-emerald-600 dark:bg-emerald-950/60 dark:text-emerald-400' },
-    { label: 'In Progress', value: stats.pending, sub: 'Pending to shipped', icon: Clock, tone: 'bg-amber-50 text-amber-600 dark:bg-amber-950/60 dark:text-amber-400' },
+    { label: 'In Progress', value: stats.inProgress ?? stats.pending ?? 0, sub: 'Pending to shipped', icon: Clock, tone: 'bg-amber-50 text-amber-600 dark:bg-amber-950/60 dark:text-amber-400' },
     { label: 'Delivered', value: stats.delivered, sub: 'Completed orders', icon: CheckCircle2, tone: 'bg-violet-50 text-violet-600 dark:bg-violet-950/60 dark:text-violet-400' },
   ];
 
@@ -165,8 +202,8 @@ export function OrdersPage() {
           <div className="md:col-span-6 relative">
             <Search className="h-4 w-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
             <input
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
+              value={searchInput}
+              onChange={(e) => setSearchInput(e.target.value)}
               placeholder="Search by order # or item name..."
               className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 pl-9 pr-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/40"
             />
@@ -175,7 +212,10 @@ export function OrdersPage() {
           <div className="md:col-span-2">
             <select
               value={channel}
-              onChange={(e) => setChannel(e.target.value)}
+              onChange={(e) => {
+                setChannel(e.target.value);
+                setPage(1);
+              }}
               className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/40"
             >
               <option value="">All Channels</option>
@@ -188,7 +228,10 @@ export function OrdersPage() {
           <div className="md:col-span-3">
             <select
               value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
+              onChange={(e) => {
+                setStatusFilter(e.target.value);
+                setPage(1);
+              }}
               className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/40"
             >
               <option value="">All Status</option>
@@ -224,23 +267,24 @@ export function OrdersPage() {
       {/* Orders Table Card */}
       {!isLoading && !error && (
         <Card className="overflow-hidden">
-          {filtered.length === 0 ? (
+          {orders.length === 0 ? (
             <EmptyState label={hasFilters ? 'No orders match your filters.' : t.noData} />
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm text-left">
-                <thead className="bg-slate-50/90 dark:bg-slate-800/60 text-xs uppercase text-slate-500 border-b border-slate-200/70 dark:border-slate-800">
-                  <tr>
-                    <th className="px-4 py-3.5">Channel</th>
-                    <th className="px-4 py-3.5">Order #</th>
-                    <th className="px-4 py-3.5">Items</th>
-                    <th className="px-4 py-3.5">Total</th>
-                    <th className="px-4 py-3.5">Status</th>
-                    <th className="px-4 py-3.5 text-right">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {filtered.map((o) => {
+            <>
+              <div className={`overflow-x-auto transition-opacity ${isFetching ? 'opacity-70' : 'opacity-100'}`}>
+                <table className="w-full text-sm text-left">
+                  <thead className="bg-slate-50/90 dark:bg-slate-800/60 text-xs uppercase text-slate-500 border-b border-slate-200/70 dark:border-slate-800">
+                    <tr>
+                      <th className="px-4 py-3.5">Channel</th>
+                      <th className="px-4 py-3.5">Order #</th>
+                      <th className="px-4 py-3.5">Items</th>
+                      <th className="px-4 py-3.5">Total</th>
+                      <th className="px-4 py-3.5">Status</th>
+                      <th className="px-4 py-3.5 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {orders.map((o) => {
                     const next = NEXT_ACTION[o.status];
                     const qty = (o.items || []).reduce((s, i) => s + Number(i.quantity || 0), 0);
                     return (
@@ -321,9 +365,57 @@ export function OrdersPage() {
                       </tr>
                     );
                   })}
-                </tbody>
-              </table>
-            </div>
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Single-Line Centered Pagination Footer (only when > 10 records) */}
+              {total > PAGE_SIZE && (
+                <div className="flex flex-wrap items-center justify-center gap-4 px-4 py-3.5 border-t border-slate-100 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-900/60">
+                  <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums whitespace-nowrap">
+                    Showing <span className="font-semibold text-slate-900 dark:text-white">{startItem}–{endItem}</span> of{' '}
+                    <span className="font-semibold text-slate-900 dark:text-white">{total}</span> records
+                  </p>
+
+                  <div className="inline-flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={currentPage <= 1 || isFetching}
+                      onClick={() => setPage((p) => Math.max(1, p - 1))}
+                      className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed transition"
+                    >
+                      <ChevronLeft className="h-3.5 w-3.5" />
+                      Previous
+                    </button>
+
+                    {pageNumbers.map((n) => (
+                      <button
+                        key={n}
+                        type="button"
+                        onClick={() => setPage(n)}
+                        className={`h-8 min-w-[32px] px-2 rounded-lg text-xs font-bold tabular-nums transition ${
+                          n === currentPage
+                            ? 'bg-blue-600 text-white shadow-sm'
+                            : 'border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'
+                        }`}
+                      >
+                        {n}
+                      </button>
+                    ))}
+
+                    <button
+                      type="button"
+                      disabled={currentPage >= totalPages || isFetching}
+                      onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                      className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed transition"
+                    >
+                      Next
+                      <ChevronRight className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+              )}
+            </>
           )}
         </Card>
       )}

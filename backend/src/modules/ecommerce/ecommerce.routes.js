@@ -29,7 +29,7 @@ const socialLinkUpdateSchema = socialLinkCreateSchema.partial();
 const brandingSchema = z.object({
   siteName: z.string().min(1).max(100).optional(),
   subtitle: z.string().max(160).optional(),
-  logoUrl: z.string().max(500).optional(),
+  logoUrl: z.string().max(2048).optional(),
   footerText: z.string().max(300).optional(),
 });
 
@@ -49,6 +49,7 @@ const checkoutSchema = z.object({
   phone: z.string().min(6),
   shippingAddress: z.string().min(4),
   paymentMethod: z.enum([PAYMENT_METHODS.KHQR, PAYMENT_METHODS.COD]).default(PAYMENT_METHODS.KHQR),
+  branchId: z.string().max(120).optional(),
   couponCode: z.string().optional().nullable(),
   items: z.array(z.object({ productId: z.string().min(1), quantity: z.number().int().positive() })).min(1),
 });
@@ -58,12 +59,19 @@ const publicCheckKhqrSchema = z.object({
   paymentId: z.string().max(120).optional(),
 });
 
+const trackViewSchema = z.object({
+  visitorId: z.string().max(128).optional().default(''),
+  path: z.string().max(200).optional().default('/'),
+});
+
 const router = Router();
 
 router.get('/catalog', asyncHandler(ecommerceController.getCatalog));
+router.get('/products/:id/related', asyncHandler(ecommerceController.getRelatedProducts));
 router.get('/products/:id', asyncHandler(ecommerceController.getProductById));
 router.get('/categories', asyncHandler(ecommerceController.getCategories));
 router.get('/brands', asyncHandler(ecommerceController.getBrands));
+router.get('/branches', asyncHandler(ecommerceController.getBranches));
 router.get('/hero-slides', asyncHandler(ecommerceController.getHeroSlides));
 router.get('/hero-slides/all', authenticate, asyncHandler(ecommerceController.getAllHeroSlides));
 router.post('/hero-slides', authenticate, validate(heroSlideCreateSchema), asyncHandler(ecommerceController.createHeroSlide));
@@ -80,5 +88,6 @@ router.get('/contact', asyncHandler(ecommerceController.getContact));
 router.put('/contact', authenticate, validate(contactSchema), asyncHandler(ecommerceController.updateContact));
 router.post('/checkout', validate(checkoutSchema), asyncHandler(ecommerceController.checkout));
 router.post('/khqr/check', validate(publicCheckKhqrSchema), asyncHandler(ecommerceController.checkPublicKhqr));
+router.post('/track-view', validate(trackViewSchema), asyncHandler(ecommerceController.trackView));
 
 export default router;

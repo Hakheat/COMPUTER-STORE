@@ -59,10 +59,12 @@ export async function applyStockChange({ txDb, productId, warehouseId, branchId,
   });
 
   if (newQty <= (product.lowStockThreshold ?? 5)) {
-    await telegramAdapter.sendMessage({
-      eventType: newQty === 0 ? 'out_of_stock' : 'low_stock',
-      text: `[Inventory Alert] ${product.name} (${product.sku}) at ${warehouse.name}: ${newQty} remaining.`,
-    });
+    telegramAdapter
+      .sendMessage({
+        eventType: newQty === 0 ? 'out_of_stock' : 'low_stock',
+        text: `[Inventory Alert] ${product.name} (${product.sku}) at ${warehouse.name}: ${newQty} remaining.`,
+      })
+      .catch(() => null);
   }
 
   return { stock: updated, movement };

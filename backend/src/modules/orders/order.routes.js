@@ -114,7 +114,13 @@ export async function createOrderTransaction({ payload, userId }) {
       timeline: [{ status: initialStatus, note: 'Order created', at: nowIso(), by: userId }],
     });
 
-    const customer = payload.customerId ? await txDb.findById('customers', payload.customerId) : null;
+    const [customer, branch] = await Promise.all([
+      payload.customerId ? txDb.findById('customers', payload.customerId) : Promise.resolve(null),
+      order.branchId ? txDb.findById('branches', order.branchId) : Promise.resolve(null),
+    ]);
+    const branchLabel = branch
+      ? `${branch.name}${branch.city ? ` (${branch.city})` : ''}`
+      : order.branchId || '';
     const channelLabel =
       order.channel === 'pos'
         ? 'POS Terminal'
@@ -143,6 +149,7 @@ export async function createOrderTransaction({ payload, userId }) {
     const detailMessage = [
       `🛒 New Order: ${order.orderNumber}`,
       `Channel: ${channelLabel}`,
+      branchLabel ? `Branch: ${branchLabel}` : null,
       customer ? `Customer: ${customer.name}${customer.phone ? ` (${customer.phone})` : ''}` : null,
       order.shippingAddress ? `Address: ${order.shippingAddress}` : null,
       `Payment: ${paymentLabel} (${order.paymentStatus})`,
@@ -156,18 +163,17 @@ export async function createOrderTransaction({ payload, userId }) {
       .join('\n');
 
     const firstPhoto = notifyProducts.find((p) => p.image && p.image.startsWith('http'))?.image || '';
-    if (firstPhoto) {
-      await telegramAdapter.sendPhoto({
-        eventType: 'new_order',
-        photoUrl: firstPhoto,
-        caption: detailMessage,
-      });
-    } else {
-      await telegramAdapter.sendMessage({
-        eventType: 'new_order',
-        text: detailMessage,
-      });
-    }
+    const notifyPromise = firstPhoto
+      ? telegramAdapter.sendPhoto({
+          eventType: 'new_order',
+          photoUrl: firstPhoto,
+          caption: detailMessage,
+        })
+      : telegramAdapter.sendMessage({
+          eventType: 'new_order',
+          text: detailMessage,
+        });
+    notifyPromise.catch(() => null);
 
     return order;
   });

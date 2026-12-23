@@ -86,6 +86,8 @@ export function AnalyticsPage() {
     queryKey: ['analytics', branchId, days],
     queryFn: async () =>
       (await apiClient.get('/reports/analytics', { params: { branchId: branchId || undefined, days } })).data.data,
+    refetchInterval: 10_000,
+    refetchOnWindowFocus: true,
   });
 
   if (isLoading) return <AnalyticsSkeleton />;
@@ -98,7 +100,14 @@ export function AnalyticsPage() {
     { label: 'Revenue', value: formatMoney(k.revenueUsd), sub: `Avg ${formatMoney(k.avgRevenuePerDayUsd)} / day`, icon: Eye, tone: 'bg-rose-50 text-rose-500 dark:bg-rose-950/60' },
     { label: 'Orders', value: k.orders.toLocaleString(), sub: `${k.deliveredOrders} delivered`, icon: Clock, tone: 'bg-blue-50 text-blue-500 dark:bg-blue-950/60' },
     { label: 'Net Customers', value: `+${k.customers}`, sub: `${k.customers} total customers`, icon: Users, tone: 'bg-violet-50 text-violet-500 dark:bg-violet-950/60' },
-    { label: 'Avg Order Value', value: formatMoney(k.avgOrderValueUsd), sub: 'Order-weighted avg', icon: Timer, tone: 'bg-amber-50 text-amber-500 dark:bg-amber-950/60' },
+    {
+      label: 'Website Views (Today)',
+      value: Number(k.websiteViewsToday || 0).toLocaleString(),
+      sub: `${Number(k.uniqueVisitorsToday || 0).toLocaleString()} unique visitors`,
+      icon: Globe,
+      tone: 'bg-amber-50 text-amber-500 dark:bg-amber-950/60',
+      live: true,
+    },
     { label: 'Profit Margin', value: `${k.profitMarginPct}%`, sub: `Est. ${formatMoney(k.estimatedProfitUsd)}`, icon: Percent, tone: 'bg-cyan-50 text-cyan-600 dark:bg-cyan-950/60' },
     { label: 'Stock Health', value: `${k.stockHealthPct}%`, sub: `${k.totalUnits.toLocaleString()} total units`, icon: Activity, tone: 'bg-emerald-50 text-emerald-600 dark:bg-emerald-950/60' },
   ];
@@ -145,9 +154,17 @@ export function AnalyticsPage() {
           const Icon = card.icon;
           return (
             <div key={card.label} className="card-3d rounded-2xl border border-slate-200/80 dark:border-slate-800/90 bg-white dark:bg-slate-900 p-4">
-              <div className="flex items-start justify-between">
-                <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">{card.label}</span>
-                <span className={`h-7 w-7 rounded-lg flex items-center justify-center ${card.tone}`}>
+              <div className="flex items-start justify-between gap-2">
+                <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 flex items-center gap-1.5 min-w-0">
+                  <span className="truncate">{card.label}</span>
+                  {card.live && (
+                    <span className="relative flex h-2 w-2 shrink-0" title="Auto-updating live">
+                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+                      <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500" />
+                    </span>
+                  )}
+                </span>
+                <span className={`h-7 w-7 rounded-lg flex items-center justify-center shrink-0 ${card.tone}`}>
                   <Icon className="h-3.5 w-3.5" />
                 </span>
               </div>
@@ -179,13 +196,25 @@ export function AnalyticsPage() {
               >
                 Orders
               </button>
+              <button
+                onClick={() => setTrendMetric('viewers')}
+                className={`px-2.5 py-1 rounded-md font-medium ${trendMetric === 'viewers' ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm' : 'text-slate-500'}`}
+              >
+                Viewers
+              </button>
             </div>
           </div>
           <PerformanceChart
             data={data.trend}
             metric={trendMetric}
             chartType="line"
-            formatValue={(v) => (trendMetric === 'revenue' ? formatMoney(v) : Number(v).toLocaleString())}
+            formatValue={(v) =>
+              trendMetric === 'revenue'
+                ? formatMoney(v)
+                : trendMetric === 'viewers'
+                ? `${Number(v || 0).toLocaleString()} views`
+                : Number(v || 0).toLocaleString()
+            }
           />
         </div>
 

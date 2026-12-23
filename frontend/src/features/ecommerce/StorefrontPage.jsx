@@ -1,7 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
+import { Check, Images, ShoppingCart, X } from 'lucide-react';
 import { apiClient } from '../../services/api/client.js';
+import { useApp } from '../../contexts/AppContext.jsx';
 import { STORE, PRODUCTS } from './storeData.js';
 import '../../styles/store-page.css';
 
@@ -45,6 +47,8 @@ function LaptopSvg({ tone, idKey }) {
 }
 
 export function StorefrontPage() {
+  const { addToCart } = useApp();
+  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const urlSearch = searchParams.get('search') || '';
   const urlCategoryId = searchParams.get('categoryId') || '';
@@ -58,6 +62,7 @@ export function StorefrontPage() {
   const [stuck, setStuck] = useState(false);
   const [animateSticky, setAnimateSticky] = useState(false);
   const [tip, setTip] = useState({ visible: false, text: '', left: 0, top: 0 });
+  const [addedId, setAddedId] = useState(null);
 
   const hoverRef = useRef(false);
   const dragStartRef = useRef(0);
@@ -225,12 +230,17 @@ export function StorefrontPage() {
           logo: (brandLabel || 'TECH').toUpperCase(),
           sub: p.condition ? String(p.condition).toUpperCase() : 'NEW',
           name: p.name,
+          nameKm: p.nameKm || '',
           model: p.model || p.sku || p.name,
           old: p.originalPrice && p.originalPrice > p.price ? p.originalPrice : null,
           price: p.price,
           badge: p.featured ? 'vip' : 'default',
           tone: tones[i % tones.length],
+          images: Array.isArray(p.images) ? p.images.filter(Boolean) : [],
           img: Array.isArray(p.images) && p.images[0] ? p.images[0] : '',
+          color: p.color || '',
+          warrantyMonths: p.warrantyMonths ?? 0,
+          availableStock: typeof p.availableStock === 'number' ? p.availableStock : undefined,
           description: String(p.description || '').trim(),
           specs: {
             cpu: specsObj.cpu || specsObj.processor || '',
@@ -557,7 +567,10 @@ export function StorefrontPage() {
             <span>{metaText}</span>
             {(urlCategoryId || brand || series || query) && (
               <button type="button" className="cc-pclear" onClick={handleClearFilters}>
-                Clear filters ✕
+                <span className="cc-pclear-ico" aria-hidden="true">
+                  <X className="h-3 w-3" />
+                </span>
+                <span>Clear filters</span>
               </button>
             )}
           </div>
@@ -579,23 +592,41 @@ export function StorefrontPage() {
                 const hasDescription = Boolean(p.description);
                 const hasSpecs = specRows.length > 0 || freeList.length > 0;
 
+                const productNavId = p.id || p.specs?.code || String(idx);
+                const openProduct = () => navigate(`/products/${encodeURIComponent(productNavId)}`);
+
                 return (
                 <article
-                  key={p.id || p.specs?.code || idx}
+                  key={productNavId}
                   className="cc-pc"
                   tabIndex={0}
                   style={{ '--d': idx % 12 }}
+                  onClick={openProduct}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      openProduct();
+                    }
+                  }}
                 >
                   <div className="cc-pc-brand">
                     <b>{p.logo}</b>
                     <em>{p.sub}</em>
                   </div>
 
-                  {p.img ? (
-                    <img className="cc-pc-img" src={p.img} alt={p.name} loading="lazy" />
-                  ) : (
-                    <LaptopSvg tone={p.tone} idKey={p.id || p.specs?.code || idx} />
-                  )}
+                  <div className="cc-pc-img-wrap">
+                    {p.img ? (
+                      <img className="cc-pc-img" src={p.img} alt={p.name} loading="lazy" />
+                    ) : (
+                      <LaptopSvg tone={p.tone} idKey={p.id || p.specs?.code || idx} />
+                    )}
+                    {Array.isArray(p.images) && p.images.length > 1 && (
+                      <span className="cc-pc-img-count" title={`${p.images.length} photos`}>
+                        <Images className="h-3 w-3" />
+                        {p.images.length}
+                      </span>
+                    )}
+                  </div>
 
                   {p.badge ? (
                     <span className={`cc-badge ${p.badge}`}>{BADGE_LABEL[p.badge]}</span>
@@ -646,6 +677,45 @@ export function StorefrontPage() {
                       )}
                     </div>
                   )}
+
+                  <div className="cc-pc-actions">
+                    <button
+                      type="button"
+                      className={`cc-btn-cart ${addedId === (p.id || p.specs?.code || idx) ? 'added' : ''}`}
+                      disabled={typeof p.availableStock === 'number' && p.availableStock <= 0}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        const cartKey = p.id || p.specs?.code || idx;
+                        addToCart({
+                          id: cartKey,
+                          name: p.name,
+                          price: Number(p.price || 0),
+                          img: p.img || (Array.isArray(p.images) ? p.images[0] : '') || '',
+                          sku: p.specs?.code || '',
+                        });
+                        setAddedId(cartKey);
+                        setTimeout(() => {
+                          setAddedId((cur) => (cur === cartKey ? null : cur));
+                        }, 1400);
+                      }}
+                    >
+                      {addedId === (p.id || p.specs?.code || idx) ? (
+                        <>
+                          <Check className="h-3.5 w-3.5" />
+                          <span>Added</span>
+                        </>
+                      ) : (
+                        <>
+                          <ShoppingCart className="h-3.5 w-3.5" />
+                          <span>
+                            {typeof p.availableStock === 'number' && p.availableStock <= 0
+                              ? 'Out'
+                              : 'Add to Cart'}
+                          </span>
+                        </>
+                      )}
+                    </button>
+                  </div>
                 </article>
                 );
               })}

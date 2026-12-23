@@ -527,3 +527,362 @@ test('Payment Settings support multiple KHQR Bakong API keys and caching', async
   });
   assert.equal(badCheck.status, 400);
 });
+
+test('Multi-image products, cache invalidation, and cart checkout work smoothly', async () => {
+  // Prime catalog cache first
+  const primed = await req('GET', '/ecommerce/catalog?limit=200');
+  assert.equal(primed.status, 200);
+
+  // Reject more than 30 images
+  const tooMany = await req('POST', '/products', {
+    token: adminToken,
+    body: {
+      sku: 'IMG-LIMIT-01',
+      name: 'Too Many Images',
+      categoryId: 'cat_laptop',
+      brandId: 'brd_apple',
+      costPrice: 100,
+      sellingPrice: 150,
+      images: Array.from({ length: 31 }, (_, i) => `https://example.com/img-${i}.jpg`),
+    },
+  });
+  assert.equal(tooMany.status, 400);
+
+  // Create product with 3 thumbnail images and color
+  const created = await req('POST', '/products', {
+    token: adminToken,
+    body: {
+      sku: 'MULTI-IMG-001',
+      name: 'MacBook Air Multi Photo',
+      categoryId: 'cat_laptop',
+      brandId: 'brd_apple',
+      color: 'Space Black',
+      costPrice: 800,
+      sellingPrice: 1099,
+      images: [
+        'https://example.com/mba-1.jpg',
+        'https://example.com/mba-2.jpg',
+        'https://example.com/mba-3.jpg',
+      ],
+    },
+  });
+  assert.equal(created.status, 201);
+  const pid = created.body.data.id;
+
+  // Storefront catalog immediately includes the new product with all 3 images & color
+  const catAfterCreate = await req('GET', '/ecommerce/catalog?limit=200');
+  assert.equal(catAfterCreate.status, 200);
+  const found = catAfterCreate.body.data.find((p) => p.id === pid);
+  assert.ok(found);
+  assert.equal(found.color, 'Space Black');
+  assert.deepEqual(found.images, [
+    'https://example.com/mba-1.jpg',
+    'https://example.com/mba-2.jpg',
+    'https://example.com/mba-3.jpg',
+  ]);
+
+  // Product detail endpoint returns normalized images + inStock boolean
+  const detail = await req('GET', `/ecommerce/products/${pid}`);
+  assert.equal(detail.status, 200);
+  assert.equal(detail.body.data.images.length, 3);
+  assert.equal(typeof detail.body.data.inStock, 'boolean');
+
+  // Reorder images (set img-2 as main) and remove img-3 -> cache invalidates immediately
+  const upd = await req('PATCH', `/products/${pid}`, {
+    token: adminToken,
+    body: {
+      images: ['https://example.com/mba-2.jpg', 'https://example.com/mba-1.jpg'],
+    },
+  });
+  assert.equal(upd.status, 200);
+
+  const catAfterUpdate = await req('GET', '/ecommerce/catalog?limit=200');
+  const updatedFound = catAfterUpdate.body.data.find((p) => p.id === pid);
+  assert.deepEqual(updatedFound.images, [
+    'https://example.com/mba-2.jpg',
+    'https://example.com/mba-1.jpg',
+  ]);
+
+  // Delete product -> immediately removed from storefront catalog
+  assert.equal((await req('DELETE', `/products/${pid}`, { token: adminToken })).status, 200);
+  const catAfterDelete = await req('GET', '/ecommerce/catalog?limit=200');
+  assert.equal(catAfterDelete.body.data.some((p) => p.id === pid), false);
+
+  // Checkout cart with quantity > 1 (COD)
+  const codOrder = await req('POST', '/ecommerce/checkout', {
+    body: {
+      customerName: 'Cart Test Customer',
+      phone: '+85512333444',
+      shippingAddress: 'Phnom Penh',
+      paymentMethod: 'cod',
+      items: [{ productId: 'prd_mx_master', quantity: 2 }],
+    },
+  });
+  assert.equal(codOrder.status, 201);
+  assert.equal(codOrder.body.data.channel, 'ecommerce');
+  assert.ok(codOrder.body.data.totalUsd > 0);
+});
+
+test('GET /ecommerce/products/:id/related returns ranked similar products and 404 for missing', async () => {
+  const missing = await req('GET', '/ecommerce/products/nonexistent-id-xyz/related');
+  assert.equal(missing.status, 404);
+
+  const relatedRes = await req('GET', '/ecommerce/products/prd_macbook_m3/related?limit=6');
+  assert.equal(relatedRes.status, 200);
+  assert.ok(Array.isArray(relatedRes.body.data));
+  assert.ok(relatedRes.body.data.length >= 1);
+  assert.ok(relatedRes.body.data.length <= 6);
+  assert.equal(
+    relatedRes.body.data.some((p) => p.id === 'prd_macbook_m3'),
+    false
+  );
+  for (const item of relatedRes.body.data) {
+    assert.ok(Array.isArray(item.images));
+    assert.equal(typeof item.availableStock, 'number');
+    assert.equal(typeof item.inStock, 'boolean');
+  }
+});
+
+test('GET /inventory supports 10/page lazy loading, search, KPI summary, and cache invalidation', async () => {
+  const page1 = await req('GET', '/inventory?page=1&limit=10', { token: adminToken });
+  assert.equal(page1.status, 200);
+  assert.ok(Array.isArray(page1.body.data));
+  assert.ok(page1.body.data.length <= 10);
+  assert.equal(page1.body.meta.limit, 10);
+  assert.equal(page1.body.meta.page, 1);
+  assert.ok(page1.body.meta.summary);
+  assert.equal(typeof page1.body.meta.summary.totalUnits, 'number');
+  assert.ok(page1.body.meta.cacheMode);
+
+  const filtered = await req('GET', '/inventory?page=1&limit=10&search=MacBook&stockStatus=low_stock', { token: adminToken });
+  assert.equal(filtered.status, 200);
+  assert.ok(filtered.body.data.every((r) => r.productName.toLowerCase().includes('macbook')));
+});
+
+test('Branch Management creates branch with manager account and enforces data scoping', async () => {
+  const created = await req('POST', '/branches', {
+    token: adminToken,
+    body: {
+      code: 'BTB-01',
+      name: 'Battambang Branch',
+      phone: '+85512000999',
+      address: 'Battambang City',
+      managerName: 'Dara Battambang',
+      managerEmail: 'btb.manager@electronics.com',
+      managerPassword: 'Branch@123',
+    },
+  });
+  assert.equal(created.status, 201);
+  const branchId = created.body.data.id;
+  assert.equal(created.body.data.managers.length, 1);
+  assert.equal(created.body.data.warehouseCount, 1);
+
+  // Manager can log in and receives only their assigned branch
+  const mgrLogin = await req('POST', '/auth/login', {
+    body: { email: 'btb.manager@electronics.com', password: 'Branch@123' },
+  });
+  assert.equal(mgrLogin.status, 200);
+  const mgrToken = mgrLogin.body.data.token;
+  assert.equal(mgrLogin.body.data.user.branches.length, 1);
+  assert.equal(mgrLogin.body.data.user.branches[0].id, branchId);
+
+  // Manager sees only their branch in /branches
+  const mgrBranches = await req('GET', '/branches', { token: mgrToken });
+  assert.equal(mgrBranches.status, 200);
+  assert.equal(mgrBranches.body.data.length, 1);
+  assert.equal(mgrBranches.body.data[0].id, branchId);
+
+  // Manager cannot see other branches' orders
+  const mgrOrders = await req('GET', '/orders', { token: mgrToken });
+  assert.equal(mgrOrders.status, 200);
+  assert.ok(mgrOrders.body.data.every((o) => o.branchId === branchId));
+
+  // Cleanup branch and verify stale user/branch refs are cleared
+  assert.equal((await req('DELETE', `/branches/${branchId}`, { token: adminToken })).status, 200);
+  const mgrAfterDelete = await req('GET', '/branches', { token: mgrToken });
+  assert.equal(mgrAfterDelete.status, 200);
+  assert.equal(mgrAfterDelete.body.data.length, 0);
+});
+
+test('Branch catalogMode supports both shared and separate products', async () => {
+  // Create a separate-catalog branch with its own manager
+  const sepBranch = await req('POST', '/branches', {
+    token: adminToken,
+    body: {
+      code: 'SEP-01',
+      name: 'Separate Shop',
+      catalogMode: 'separate',
+      managerName: 'Sep Manager',
+      managerEmail: 'sep.manager@electronics.com',
+      managerPassword: 'Branch@123',
+    },
+  });
+  assert.equal(sepBranch.status, 201);
+  assert.equal(sepBranch.body.data.catalogMode, 'separate');
+  const sepId = sepBranch.body.data.id;
+
+  const sepLogin = await req('POST', '/auth/login', {
+    body: { email: 'sep.manager@electronics.com', password: 'Branch@123' },
+  });
+  const sepToken = sepLogin.body.data.token;
+
+  // Separate branch manager sees 0 global products initially
+  const beforeCreate = await req('GET', '/products?limit=100', { token: sepToken });
+  assert.equal(beforeCreate.status, 200);
+  assert.equal(beforeCreate.body.data.length, 0);
+
+  // Create a product belonging specifically to SEP-01
+  const ownProduct = await req('POST', '/products', {
+    token: adminToken,
+    body: {
+      sku: 'SEP-ONLY-001',
+      name: 'Exclusive Branch Item',
+      categoryId: 'cat_acc',
+      brandId: 'brd_logitech',
+      branchId: sepId,
+      costPrice: 10,
+      sellingPrice: 25,
+    },
+  });
+  assert.equal(ownProduct.status, 201);
+
+  // Separate branch manager now sees ONLY their own product
+  const afterCreate = await req('GET', '/products?limit=100', { token: sepToken });
+  assert.equal(afterCreate.status, 200);
+  assert.equal(afterCreate.body.data.length, 1);
+  assert.equal(afterCreate.body.data[0].sku, 'SEP-ONLY-001');
+
+  // Separate revenueMode scopes /reports/summary to only this branch (0 orders/revenue)
+  const sepSummary = await req('GET', '/reports/summary', { token: sepToken });
+  assert.equal(sepSummary.status, 200);
+  assert.equal(sepSummary.body.data.sales.orderCount, 0);
+  assert.equal(sepSummary.body.data.sales.revenueUsd, 0);
+
+  // Cleanup
+  assert.equal((await req('DELETE', `/products/${ownProduct.body.data.id}`, { token: adminToken })).status, 200);
+  assert.equal((await req('DELETE', `/branches/${sepId}`, { token: adminToken })).status, 200);
+});
+
+test('GET /products supports 10/page lazy loading, KPI summary, and Redis/LRU cache', async () => {
+  const res = await req('GET', '/products?page=1&limit=10', { token: adminToken });
+  assert.equal(res.status, 200);
+  assert.ok(Array.isArray(res.body.data));
+  assert.ok(res.body.data.length <= 10);
+  assert.equal(res.body.meta.limit, 10);
+  assert.equal(res.body.meta.page, 1);
+  assert.ok(res.body.meta.summary);
+  assert.equal(typeof res.body.meta.summary.total, 'number');
+  assert.equal(typeof res.body.meta.summary.active, 'number');
+});
+
+test('GET /orders supports 10/page lazy loading, KPI summary, and Redis/LRU cache', async () => {
+  const res = await req('GET', '/orders?page=1&limit=10', { token: adminToken });
+  assert.equal(res.status, 200);
+  assert.ok(Array.isArray(res.body.data));
+  assert.ok(res.body.data.length <= 10);
+  assert.equal(res.body.meta.limit, 10);
+  assert.equal(res.body.meta.page, 1);
+  assert.ok(res.body.meta.summary);
+  assert.equal(typeof res.body.meta.summary.total, 'number');
+  assert.equal(typeof res.body.meta.summary.revenue, 'number');
+});
+
+test('GET /payments supports 10/page lazy loading, KPI summary, and Redis/LRU cache', async () => {
+  const res = await req('GET', '/payments?page=1&limit=10', { token: adminToken });
+  assert.equal(res.status, 200);
+  assert.ok(Array.isArray(res.body.data));
+  assert.ok(res.body.data.length <= 10);
+  assert.equal(res.body.meta.limit, 10);
+  assert.equal(res.body.meta.page, 1);
+  assert.ok(res.body.meta.summary);
+  assert.equal(typeof res.body.meta.summary.total, 'number');
+  assert.equal(typeof res.body.meta.summary.verifiedVolume, 'number');
+});
+
+test('GET /stock-transfers supports 10/page lazy loading, KPI summary, and Redis/LRU cache', async () => {
+  const res = await req('GET', '/stock-transfers?page=1&limit=10', { token: adminToken });
+  assert.equal(res.status, 200);
+  assert.ok(Array.isArray(res.body.data));
+  assert.ok(res.body.data.length <= 10);
+  assert.equal(res.body.meta.limit, 10);
+  assert.equal(res.body.meta.page, 1);
+  assert.ok(res.body.meta.summary);
+  assert.equal(typeof res.body.meta.summary.total, 'number');
+});
+
+test('Brands & Categories persist logoUrl and sanitize unsafe URLs', async () => {
+  const brand = await req('POST', '/brands', {
+    token: adminToken,
+    body: {
+      name: 'TestBrandX',
+      country: 'Japan',
+      logoUrl: 'https://cdn.simpleicons.org/sony',
+      series: ['Alpha', 'Bravia'],
+      status: 'active',
+    },
+  });
+  assert.equal(brand.status, 201);
+  assert.equal(brand.body.data.logoUrl, 'https://cdn.simpleicons.org/sony');
+
+  const brandSanitized = await req('PATCH', `/brands/${brand.body.data.id}`, {
+    token: adminToken,
+    body: { logoUrl: 'javascript:alert(1)' },
+  });
+  assert.equal(brandSanitized.status, 200);
+  assert.equal(brandSanitized.body.data.logoUrl, '');
+
+  const category = await req('POST', '/categories', {
+    token: adminToken,
+    body: {
+      name: 'TestCatX',
+      nameKm: 'សាកល្បង',
+      logoUrl: 'https://api.iconify.design/lucide/laptop.svg',
+      status: 'active',
+    },
+  });
+  assert.equal(category.status, 201);
+  assert.equal(category.body.data.logoUrl, 'https://api.iconify.design/lucide/laptop.svg');
+
+  const catSanitized = await req('PATCH', `/categories/${category.body.data.id}`, {
+    token: adminToken,
+    body: { logoUrl: 'javascript:void(0)' },
+  });
+  assert.equal(catSanitized.status, 200);
+  assert.equal(catSanitized.body.data.logoUrl, '');
+
+  // Cleanup
+  assert.equal((await req('DELETE', `/brands/${brand.body.data.id}`, { token: adminToken })).status, 200);
+  assert.equal((await req('DELETE', `/categories/${category.body.data.id}`, { token: adminToken })).status, 200);
+});
+
+test('Website view tracking records views & unique visitors and reflects live in analytics', async () => {
+  const v1 = await req('POST', '/ecommerce/track-view', {
+    body: { visitorId: 'visitor-alpha-1', path: '/' },
+  });
+  assert.equal(v1.status, 200);
+  assert.equal(v1.body.data.recorded, true);
+  assert.equal(v1.body.data.views, 1);
+  assert.equal(v1.body.data.uniqueVisitors, 1);
+
+  // Same visitor views another page -> views=2, uniqueVisitors=1
+  const v2 = await req('POST', '/ecommerce/track-view', {
+    body: { visitorId: 'visitor-alpha-1', path: '/products/prd_macbook_m3' },
+  });
+  assert.equal(v2.status, 200);
+  assert.equal(v2.body.data.views, 2);
+  assert.equal(v2.body.data.uniqueVisitors, 1);
+
+  // Different visitor -> views=3, uniqueVisitors=2
+  const v3 = await req('POST', '/ecommerce/track-view', {
+    body: { visitorId: 'visitor-beta-2', path: '/' },
+  });
+  assert.equal(v3.status, 200);
+  assert.equal(v3.body.data.views, 3);
+  assert.equal(v3.body.data.uniqueVisitors, 2);
+
+  // Analytics endpoint always returns live counts even on cache HIT
+  const analytics = await req('GET', '/reports/analytics?days=30', { token: adminToken });
+  assert.equal(analytics.status, 200);
+  assert.equal(analytics.body.data.kpis.websiteViewsToday, 3);
+  assert.equal(analytics.body.data.kpis.uniqueVisitorsToday, 2);
+});

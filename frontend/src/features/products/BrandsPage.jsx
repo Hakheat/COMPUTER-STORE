@@ -1,22 +1,188 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Bookmark, CheckCircle2, Plus, Edit3, Trash2, Search, RotateCcw, X } from 'lucide-react';
+import {
+  Bookmark,
+  CheckCircle2,
+  Plus,
+  Edit3,
+  Trash2,
+  Search,
+  RotateCcw,
+  X,
+  Upload,
+  Sparkles,
+  Image as ImageIcon,
+} from 'lucide-react';
 import { apiClient, getApiErrorMessage } from '../../services/api/client.js';
 import { useApp } from '../../contexts/AppContext.jsx';
 import { Badge, Button, Card, EmptyState, ErrorState, LoadingState } from '../../components/ui/index.jsx';
 
-const EMPTY_FORM = { name: '', slug: '', country: '', seriesText: '', status: 'active' };
+const EMPTY_FORM = { name: '', slug: '', country: '', logoUrl: '', seriesText: '', status: 'active' };
+
+// Map common electronics & computer brand names to Simple Icons slugs
+const BRAND_ICON_SLUGS = {
+  apple: 'apple',
+  iphone: 'apple',
+  macbook: 'apple',
+  ipad: 'apple',
+  asus: 'asus',
+  rog: 'republicofgamers',
+  'republic of gamers': 'republicofgamers',
+  dell: 'dell',
+  alienware: 'alienware',
+  hp: 'hp',
+  'hewlett packard': 'hp',
+  lenovo: 'lenovo',
+  thinkpad: 'lenovo',
+  msi: 'msi',
+  acer: 'acer',
+  razer: 'razer',
+  samsung: 'samsung',
+  galaxy: 'samsung',
+  lg: 'lg',
+  logitech: 'logitech',
+  sony: 'sony',
+  playstation: 'playstation',
+  xiaomi: 'xiaomi',
+  redmi: 'xiaomi',
+  huawei: 'huawei',
+  honor: 'honor',
+  oppo: 'oppo',
+  vivo: 'vivo',
+  oneplus: 'oneplus',
+  google: 'google',
+  pixel: 'google',
+  microsoft: 'microsoft',
+  surface: 'microsoft',
+  intel: 'intel',
+  amd: 'amd',
+  ryzen: 'amd',
+  nvidia: 'nvidia',
+  geforce: 'nvidia',
+  gigabyte: 'gigabyte',
+  asrock: 'asrock',
+  corsair: 'corsair',
+  hyperx: 'hyperx',
+  steelseries: 'steelseries',
+  kingston: 'kingston',
+  'western digital': 'westerndigital',
+  wd: 'westerndigital',
+  seagate: 'seagate',
+  sandisk: 'sandisk',
+  toshiba: 'toshiba',
+  panasonic: 'panasonic',
+  philips: 'philips',
+  canon: 'canon',
+  epson: 'epson',
+  brother: 'brother',
+  'tp-link': 'tplink',
+  tplink: 'tplink',
+  netgear: 'netgear',
+  cisco: 'cisco',
+  ubiquiti: 'ubiquiti',
+  dji: 'dji',
+  gopro: 'gopro',
+  bose: 'bose',
+  jbl: 'jbl',
+  beats: 'beats',
+  sennheiser: 'sennheiser',
+  nintendo: 'nintendo',
+  benq: 'benq',
+  viewsonic: 'viewsonic',
+  anker: 'anker',
+  cooler: 'coolermaster',
+  'cooler master': 'coolermaster',
+  nzxt: 'nzxt',
+  thermaltake: 'thermaltake',
+  elgato: 'elgato',
+  wacom: 'wacom',
+  blackberry: 'blackberry',
+  nokia: 'nokia',
+  motorola: 'motorola',
+  realme: 'realme',
+  nothing: 'nothing',
+  synology: 'synology',
+  qnap: 'qnap',
+  nikon: 'nikon',
+  fujifilm: 'fujifilm',
+};
+
+function detectBrandLogo(name) {
+  const cleaned = String(name || '').trim().toLowerCase();
+  if (!cleaned) return '';
+  if (BRAND_ICON_SLUGS[cleaned]) {
+    return `https://cdn.simpleicons.org/${BRAND_ICON_SLUGS[cleaned]}`;
+  }
+  const normalized = cleaned.replace(/[^a-z0-9\s-]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (BRAND_ICON_SLUGS[normalized]) {
+    return `https://cdn.simpleicons.org/${BRAND_ICON_SLUGS[normalized]}`;
+  }
+  // Check if any known brand appears as a standalone token in the name
+  const tokens = normalized.split(/[\s-]+/).filter(Boolean);
+  for (const token of tokens) {
+    if (BRAND_ICON_SLUGS[token]) {
+      return `https://cdn.simpleicons.org/${BRAND_ICON_SLUGS[token]}`;
+    }
+  }
+  return '';
+}
+
+function getBrandInitials(name) {
+  const parts = String(name || '').trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return 'BR';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+}
+
+function BrandLogo({ src, name, size = 'md' }) {
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [src]);
+
+  const sizeClass = size === 'lg' ? 'h-16 w-16 rounded-2xl p-2.5' : 'h-10 w-10 rounded-xl p-1.5';
+  const textClass = size === 'lg' ? 'text-lg' : 'text-xs';
+
+  if (src && !failed) {
+    return (
+      <div
+        className={`${sizeClass} shrink-0 bg-white border border-slate-200/80 dark:border-slate-700 flex items-center justify-center overflow-hidden shadow-xs`}
+      >
+        <img
+          src={src}
+          alt={name || 'Brand logo'}
+          className="h-full w-full object-contain"
+          loading="lazy"
+          onError={() => setFailed(true)}
+        />
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className={`${sizeClass} shrink-0 bg-gradient-to-br from-blue-50 to-slate-100 dark:from-slate-800 dark:to-slate-900 border border-slate-200/80 dark:border-slate-700 flex items-center justify-center font-bold text-slate-600 dark:text-slate-300 ${textClass}`}
+    >
+      {getBrandInitials(name)}
+    </div>
+  );
+}
 
 export function BrandsPage() {
   const { t } = useApp();
   const qc = useQueryClient();
+  const fileInputRef = useRef(null);
   const [search, setSearch] = useState('');
   const [showModal, setShowModal] = useState(false);
   const [showSeriesModal, setShowSeriesModal] = useState(false);
   const [seriesForm, setSeriesForm] = useState({ brandId: '', name: '' });
   const [editing, setEditing] = useState(null);
   const [errorMsg, setErrorMsg] = useState('');
+  const [uploadingLogo, setUploadingLogo] = useState(false);
+  const [logoAutoLocked, setLogoAutoLocked] = useState(false);
+  const [showMoreOptions, setShowMoreOptions] = useState(false);
   const [form, setForm] = useState(EMPTY_FORM);
 
   const { data: brands = [], isLoading, error } = useQuery({
@@ -100,6 +266,8 @@ export function BrandsPage() {
   function openCreate() {
     setEditing(null);
     setForm(EMPTY_FORM);
+    setLogoAutoLocked(false);
+    setShowMoreOptions(false);
     setErrorMsg('');
     setShowModal(true);
   }
@@ -110,11 +278,69 @@ export function BrandsPage() {
       name: b.name || '',
       slug: b.slug || '',
       country: b.country || '',
+      logoUrl: b.logoUrl || detectBrandLogo(b.name) || '',
       seriesText: Array.isArray(b.series) ? b.series.join(', ') : '',
       status: b.status || 'active',
     });
+    setLogoAutoLocked(Boolean(b.logoUrl));
+    setShowMoreOptions(false);
     setErrorMsg('');
     setShowModal(true);
+  }
+
+  function handleBrandNameChange(name) {
+    setForm((prev) => {
+      const next = { ...prev, name };
+      if (!logoAutoLocked) {
+        const detected = detectBrandLogo(name);
+        if (detected) {
+          next.logoUrl = detected;
+        }
+      }
+      return next;
+    });
+  }
+
+  function handleAutoDetectLogo() {
+    const detected = detectBrandLogo(form.name);
+    if (!detected) {
+      setErrorMsg('រកមិនឃើញ Logo ស្វ័យប្រវត្តិសម្រាប់ឈ្មោះនេះទេ សូម Upload ឬដាក់ URL ផ្ទាល់។');
+      return;
+    }
+    setErrorMsg('');
+    setLogoAutoLocked(false);
+    setForm((prev) => ({ ...prev, logoUrl: detected }));
+  }
+
+  async function handleLogoFileUpload(e) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      setErrorMsg('សូមជ្រើសរើសឯកសាររូបភាព (PNG, JPG, WebP, SVG)។');
+      return;
+    }
+    setErrorMsg('');
+    setUploadingLogo(true);
+    try {
+      const dataUrl = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = () => reject(new Error('Failed to read file'));
+        reader.readAsDataURL(file);
+      });
+      const res = await apiClient.post('/uploads/image', {
+        image: dataUrl,
+        folder: 'electro-erp/brands',
+      });
+      const uploadedUrl = res.data?.data?.url || res.data?.url || dataUrl;
+      setForm((prev) => ({ ...prev, logoUrl: uploadedUrl }));
+      setLogoAutoLocked(true);
+    } catch (err) {
+      setErrorMsg(getApiErrorMessage(err));
+    } finally {
+      setUploadingLogo(false);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
   }
 
   function handleSubmit(e) {
@@ -123,10 +349,12 @@ export function BrandsPage() {
       .split(',')
       .map((s) => s.trim())
       .filter(Boolean);
+    const resolvedLogo = form.logoUrl.trim() || detectBrandLogo(form.name);
     saveMutation.mutate({
       name: form.name,
       slug: form.slug,
       country: form.country,
+      logoUrl: resolvedLogo,
       series,
       status: form.status,
     });
@@ -157,7 +385,7 @@ export function BrandsPage() {
         <div className="flex flex-wrap items-center gap-2">
           <Button variant="outline" onClick={openCreateSeries} disabled={brands.length === 0}>
             <Plus className="h-4 w-4" />
-            Add Sub-Category / Series
+            Add Series
           </Button>
           <Button onClick={openCreate}>
             <Plus className="h-4 w-4" />
@@ -188,56 +416,144 @@ export function BrandsPage() {
         createPortal(
           <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
             <div className="fixed inset-0 bg-slate-900/55 backdrop-blur-md" onClick={() => setShowModal(false)} />
-            <Card className="relative z-10 w-full max-w-lg p-6 shadow-2xl animate-fade-in-up">
-              <div className="flex items-center justify-between mb-4">
-                <h2 className="text-lg font-bold text-slate-900 dark:text-white">
+            <Card className="relative z-10 w-full max-w-md p-5 sm:p-6 shadow-2xl animate-fade-in-up border border-slate-200/80 dark:border-slate-700/80">
+              <div className="flex items-center justify-between mb-5">
+                <h2 className="text-lg font-bold tracking-tight text-slate-900 dark:text-white">
                   {editing ? 'Edit Brand' : 'New Brand'}
                 </h2>
                 <button
                   type="button"
                   onClick={() => setShowModal(false)}
-                  className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+                  className="rounded-lg p-1.5 text-slate-400 hover:text-slate-600 hover:bg-slate-100 dark:hover:text-slate-200 dark:hover:bg-slate-800 transition"
                 >
                   <X className="h-4 w-4" />
                 </button>
               </div>
-              {errorMsg && <div className="mb-3"><ErrorState message={errorMsg} /></div>}
+              {errorMsg && <div className="mb-4"><ErrorState message={errorMsg} /></div>}
               <form onSubmit={handleSubmit} className="space-y-4">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">Brand Name *</label>
-                    <input required placeholder="e.g. ASUS" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-transparent px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/40" />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">Slug (optional)</label>
-                    <input placeholder="auto-generated if empty" value={form.slug} onChange={(e) => setForm({ ...form, slug: e.target.value })} className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-transparent px-3 py-2 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-blue-500/40" />
+                <div className="flex items-center gap-3.5 rounded-2xl border border-slate-200/80 dark:border-slate-700/70 bg-slate-50/70 dark:bg-slate-800/40 p-3">
+                  <BrandLogo src={form.logoUrl} name={form.name} size="lg" />
+                  <div className="flex-1 min-w-0 space-y-2">
+                    <input
+                      autoFocus
+                      required
+                      placeholder="Brand Name (e.g. ASUS)"
+                      value={form.name}
+                      onChange={(e) => handleBrandNameChange(e.target.value)}
+                      className="w-full rounded-xl border border-slate-200 dark:border-slate-600/80 bg-white dark:bg-slate-900/70 px-3 py-2 text-sm font-medium text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/40"
+                    />
+                    <div className="flex items-center gap-2">
+                      <input
+                        ref={fileInputRef}
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={handleLogoFileUpload}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => fileInputRef.current?.click()}
+                        disabled={uploadingLogo}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-800 px-2.5 py-1 text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-50 transition"
+                      >
+                        <Upload className="h-3 w-3" />
+                        {uploadingLogo ? 'Uploading...' : 'Upload'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleAutoDetectLogo}
+                        disabled={!form.name.trim()}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 dark:border-blue-800/70 bg-blue-50 dark:bg-blue-950/50 px-2.5 py-1 text-[11px] font-medium text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/50 disabled:opacity-40 transition"
+                      >
+                        <Sparkles className="h-3 w-3" />
+                        Detect
+                      </button>
+                      {form.logoUrl && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setForm((prev) => ({ ...prev, logoUrl: '' }));
+                            setLogoAutoLocked(true);
+                          }}
+                          className="ml-auto rounded-lg p-1 text-slate-400 hover:text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition"
+                          title="Remove logo"
+                          aria-label="Remove logo"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </div>
+
                 <div>
-                  <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">
-                    Series / Sub-brands (comma-separated)
+                  <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
+                    Series
                   </label>
                   <input
-                    placeholder="e.g. Vivobook, ZenBook, ROG GAMING, TUF GAMING"
+                    placeholder="Vivobook, ZenBook, ROG"
                     value={form.seriesText}
                     onChange={(e) => setForm({ ...form, seriesText: e.target.value })}
                     className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-transparent px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/40"
                   />
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+
+                <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">Country</label>
-                    <input placeholder="e.g. Taiwan" value={form.country} onChange={(e) => setForm({ ...form, country: e.target.value })} className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-transparent px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/40" />
+                    <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">Country</label>
+                    <input
+                      placeholder="Taiwan"
+                      value={form.country}
+                      onChange={(e) => setForm({ ...form, country: e.target.value })}
+                      className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-transparent px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/40"
+                    />
                   </div>
                   <div>
-                    <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">Status</label>
-                    <select value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })} className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/40">
+                    <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">Status</label>
+                    <select
+                      value={form.status}
+                      onChange={(e) => setForm({ ...form, status: e.target.value })}
+                      className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/40"
+                    >
                       <option value="active">Active</option>
                       <option value="inactive">Inactive</option>
                     </select>
                   </div>
                 </div>
-                <div className="flex justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+
+                <div className="pt-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setShowMoreOptions((v) => !v)}
+                    className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500 hover:text-blue-600 dark:text-slate-400 dark:hover:text-blue-400 transition"
+                  >
+                    {showMoreOptions ? '− Hide URL / Slug' : '+ Logo URL / Slug'}
+                  </button>
+                  {showMoreOptions && (
+                    <div className="mt-2.5 grid grid-cols-1 gap-2.5 rounded-xl border border-slate-200/70 dark:border-slate-700/70 bg-slate-50/50 dark:bg-slate-800/30 p-3">
+                      <div className="relative">
+                        <ImageIcon className="h-3.5 w-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                        <input
+                          placeholder="Logo URL (https://...)"
+                          value={form.logoUrl}
+                          onChange={(e) => {
+                            setForm({ ...form, logoUrl: e.target.value });
+                            setLogoAutoLocked(true);
+                          }}
+                          className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900/60 pl-8 pr-3 py-1.5 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-blue-500/40"
+                        />
+                      </div>
+                      <input
+                        placeholder="Slug (auto)"
+                        value={form.slug}
+                        onChange={(e) => setForm({ ...form, slug: e.target.value })}
+                        className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900/60 px-3 py-1.5 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-blue-500/40"
+                      />
+                    </div>
+                  )}
+                </div>
+
+                <div className="flex justify-end gap-2 pt-3 border-t border-slate-100 dark:border-slate-800">
                   <Button type="button" variant="outline" onClick={() => setShowModal(false)}>{t.cancel}</Button>
                   <Button type="submit" disabled={saveMutation.isPending}>
                     {saveMutation.isPending ? 'Saving...' : t.save}
@@ -274,63 +590,99 @@ export function BrandsPage() {
 
       {showSeriesModal &&
         createPortal(
-          <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
-            <div className="fixed inset-0 bg-slate-900/55 backdrop-blur-md" onClick={() => setShowSeriesModal(false)} />
-            <Card className="relative z-10 w-full max-w-md p-6 shadow-2xl animate-fade-in-up">
-              <div className="flex items-center justify-between mb-4">
-                <h2 className="text-lg font-bold text-slate-900 dark:text-white">
-                  Create Brand Sub-Category / Series
-                </h2>
-                <button
-                  type="button"
-                  onClick={() => setShowSeriesModal(false)}
-                  className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
-                >
-                  <X className="h-4 w-4" />
-                </button>
+          (() => {
+            const selectedBrand = brands.find((b) => b.id === seriesForm.brandId) || null;
+            const existingSeries = Array.isArray(selectedBrand?.series) ? selectedBrand.series : [];
+            return (
+              <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
+                <div className="fixed inset-0 bg-slate-900/55 backdrop-blur-md" onClick={() => setShowSeriesModal(false)} />
+                <Card className="relative z-10 w-full max-w-md p-5 sm:p-6 shadow-2xl animate-fade-in-up border border-slate-200/80 dark:border-slate-700/80">
+                  <div className="flex items-center justify-between mb-5">
+                    <h2 className="text-lg font-bold tracking-tight text-slate-900 dark:text-white">
+                      Add Series
+                    </h2>
+                    <button
+                      type="button"
+                      onClick={() => setShowSeriesModal(false)}
+                      className="rounded-lg p-1.5 text-slate-400 hover:text-slate-600 hover:bg-slate-100 dark:hover:text-slate-200 dark:hover:bg-slate-800 transition"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
+                  {errorMsg && <div className="mb-4"><ErrorState message={errorMsg} /></div>}
+                  <form onSubmit={handleSaveSeries} className="space-y-4">
+                    <div className="flex items-center gap-3 rounded-2xl border border-slate-200/80 dark:border-slate-700/70 bg-slate-50/70 dark:bg-slate-800/40 p-3">
+                      <BrandLogo
+                        src={selectedBrand ? selectedBrand.logoUrl || detectBrandLogo(selectedBrand.name) : ''}
+                        name={selectedBrand?.name || ''}
+                      />
+                      <div className="flex-1 min-w-0">
+                        <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
+                          Brand
+                        </label>
+                        <select
+                          required
+                          value={seriesForm.brandId}
+                          onChange={(e) => setSeriesForm((p) => ({ ...p, brandId: e.target.value }))}
+                          className="w-full rounded-xl border border-slate-200 dark:border-slate-600/80 bg-white dark:bg-slate-900/70 px-3 py-1.5 text-sm font-medium text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/40"
+                        >
+                          {brands.map((b) => (
+                            <option key={b.id} value={b.id}>
+                              {b.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+
+                    {existingSeries.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {existingSeries.map((s) => (
+                          <span
+                            key={s}
+                            className="inline-flex items-center gap-1 rounded-lg bg-slate-100 dark:bg-slate-800 px-2.5 py-1 text-[11px] font-medium text-slate-600 dark:text-slate-300"
+                          >
+                            {s}
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveSeries(selectedBrand, s)}
+                              className="text-slate-400 hover:text-rose-500 transition"
+                              aria-label={`Remove ${s}`}
+                            >
+                              <X className="h-3 w-3" />
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+                    )}
+
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
+                        Series Name *
+                      </label>
+                      <input
+                        autoFocus
+                        required
+                        placeholder="Vivobook, ZenBook"
+                        value={seriesForm.name}
+                        onChange={(e) => setSeriesForm((p) => ({ ...p, name: e.target.value }))}
+                        className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-transparent px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/40"
+                      />
+                    </div>
+
+                    <div className="flex justify-end gap-2 pt-3 border-t border-slate-100 dark:border-slate-800">
+                      <Button type="button" variant="outline" onClick={() => setShowSeriesModal(false)}>
+                        {t.cancel}
+                      </Button>
+                      <Button type="submit" disabled={seriesMutation.isPending}>
+                        {seriesMutation.isPending ? 'Saving...' : t.save}
+                      </Button>
+                    </div>
+                  </form>
+                </Card>
               </div>
-              {errorMsg && <div className="mb-3"><ErrorState message={errorMsg} /></div>}
-              <form onSubmit={handleSaveSeries} className="space-y-4">
-                <div>
-                  <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">
-                    Brand Name *
-                  </label>
-                  <select
-                    required
-                    value={seriesForm.brandId}
-                    onChange={(e) => setSeriesForm((p) => ({ ...p, brandId: e.target.value }))}
-                    className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/40"
-                  >
-                    {brands.map((b) => (
-                      <option key={b.id} value={b.id}>
-                        {b.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">
-                    Sub-Category / Series Name *
-                  </label>
-                  <input
-                    required
-                    placeholder="e.g. Vivobook (or Vivobook, ZenBook)"
-                    value={seriesForm.name}
-                    onChange={(e) => setSeriesForm((p) => ({ ...p, name: e.target.value }))}
-                    className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-transparent px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/40"
-                  />
-                </div>
-                <div className="flex justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-                  <Button type="button" variant="outline" onClick={() => setShowSeriesModal(false)}>
-                    {t.cancel}
-                  </Button>
-                  <Button type="submit" disabled={seriesMutation.isPending}>
-                    {seriesMutation.isPending ? 'Saving...' : t.save}
-                  </Button>
-                </div>
-              </form>
-            </Card>
-          </div>,
+            );
+          })(),
           document.body
         )}
 
@@ -358,8 +710,13 @@ export function BrandsPage() {
                   {filtered.map((b) => (
                     <tr key={b.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/30 transition-colors">
                       <td className="px-4 py-3.5">
-                        <p className="font-semibold text-slate-900 dark:text-white">{b.name}</p>
-                        <p className="font-mono text-[11px] text-slate-400">{b.slug}</p>
+                        <div className="flex items-center gap-3">
+                          <BrandLogo src={b.logoUrl || detectBrandLogo(b.name)} name={b.name} />
+                          <div className="min-w-0">
+                            <p className="font-semibold text-slate-900 dark:text-white truncate">{b.name}</p>
+                            <p className="font-mono text-[11px] text-slate-400 truncate">{b.slug}</p>
+                          </div>
+                        </div>
                       </td>
                       <td className="px-4 py-3.5">
                         {Array.isArray(b.series) && b.series.length > 0 ? (

@@ -12,6 +12,7 @@ const shopOrderSchema = z.object({
   phone: z.string().min(6).default('+85512000000'),
   shippingAddress: z.string().min(3).default('Phnom Penh (via Telegram Bot)'),
   paymentMethod: z.enum([PAYMENT_METHODS.KHQR, PAYMENT_METHODS.COD]).default(PAYMENT_METHODS.KHQR),
+  branchId: z.string().max(120).optional(),
   items: z.array(z.object({ productId: z.string().min(1), quantity: z.number().int().positive() })).min(1),
 });
 

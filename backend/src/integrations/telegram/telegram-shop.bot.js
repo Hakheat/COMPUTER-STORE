@@ -175,15 +175,28 @@ async function sendSupportInfo(chatId) {
 
 async function sendLocationInfo(chatId) {
   const db = getDatabase();
-  const [contact, branding] = await Promise.all([
+  const [contact, branding, branches] = await Promise.all([
     db.findById('siteContact', 'default'),
     db.findById('siteBranding', 'default'),
+    db.findAll('branches'),
   ]);
+  const activeBranches = (branches || []).filter((b) => b.status !== 'inactive');
   const storeName = branding?.siteName || 'COMPUTER STORE';
   const addrEn = contact?.addressEn || 'Phnom Penh, Cambodia';
   const addrKm = contact?.addressKm || '';
   const query = encodeURIComponent(contact?.mapQuery || addrEn);
   const mapUrl = `https://www.google.com/maps/search/?api=1&query=${query}`;
+
+  const branchLines =
+    activeBranches.length > 0
+      ? [
+          '',
+          '🏢 *Branches:*',
+          ...activeBranches.map(
+            (b) => `• *${b.name}*${b.city ? ` — ${b.city}` : ''}${b.address ? ` (${b.address})` : ''}`
+          ),
+        ]
+      : [];
 
   await telegramAdapter.callApi('shop', 'sendMessage', {
     chat_id: chatId,
@@ -192,6 +205,7 @@ async function sendLocationInfo(chatId) {
       '',
       `🏙 ${addrEn}`,
       addrKm ? `🇰🇭 ${addrKm}` : null,
+      ...branchLines,
       '',
       `🗺 Google Maps: ${mapUrl}`,
     ]
@@ -466,12 +480,28 @@ async function placeTelegramOrder({ chatId, fromUser, productId, paymentMethod }
   }
 
   try {
+    const [allBranches, allWarehouses] = await Promise.all([
+      db.findAll('branches'),
+      db.findAll('warehouses'),
+    ]);
+    const defaultBranch =
+      allBranches.find((b) => b.id === 'br_pp_hq' && b.status !== 'inactive') ||
+      allBranches.find((b) => b.status !== 'inactive') ||
+      null;
+    const resolvedBranchId = defaultBranch?.id || 'br_pp_hq';
+    const defaultWarehouse =
+      allWarehouses.find((w) => w.branchId === resolvedBranchId) ||
+      allWarehouses.find((w) => w.id === 'wh_pp_main') ||
+      allWarehouses[0] ||
+      null;
+    const resolvedWarehouseId = defaultWarehouse?.id || 'wh_pp_main';
+
     const order = await createOrderTransaction({
       payload: {
         channel: 'telegram',
         customerId: customer.id,
-        branchId: 'br_pp_hq',
-        warehouseId: 'wh_pp_main',
+        branchId: resolvedBranchId,
+        warehouseId: resolvedWarehouseId,
         items: [{ productId, quantity: 1 }],
         paymentMethod,
         shippingAddress: `Telegram User: ${fullName}${fromUser.username ? ` (@${fromUser.username})` : ''}`,
@@ -508,12 +538,15 @@ async function placeTelegramOrder({ chatId, fromUser, productId, paymentMethod }
       text: [
         `✅ *Order Confirmed!*`,
         `Order #: \`${order.orderNumber}\``,
+        defaultBranch ? `Branch: ${defaultBranch.name}${defaultBranch.city ? ` (${defaultBranch.city})` : ''}` : null,
         `Total: *${fmtPrice(order.totalUsd)}*`,
         `Payment: ${methodLabel}`,
         `Status: ${order.status}`,
         '',
         'Thank you for shopping with us! Our team will contact you shortly.',
-      ].join('\n'),
+      ]
+        .filter((l) => l !== null)
+        .join('\n'),
       parse_mode: 'Markdown',
       reply_markup: {
         inline_keyboard: [

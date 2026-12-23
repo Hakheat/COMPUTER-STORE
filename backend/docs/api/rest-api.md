@@ -25,13 +25,13 @@ All endpoints return a consistent JSON envelope:
 | Warehouses | `/api/v1/warehouses` | Warehouse CRUD |
 | Categories | `/api/v1/categories` | Category CRUD |
 | Brands | `/api/v1/brands` | Brand CRUD |
-| Products | `/api/v1/products` | Product CRUD, variants, IMEI/serial check, search |
+| Products | `/api/v1/products` | Product CRUD (up to 12 `images` thumbnails), variants, IMEI/serial check, search |
 | Inventory | `/api/v1/inventory` | Stock list, stock-in, stock-out, adjustment, movements, valuation |
 | Stock Transfers | `/api/v1/stock-transfers` | Create, approve, reject, dispatch, receive |
 | Suppliers | `/api/v1/suppliers` | Supplier CRUD |
 | Purchases | `/api/v1/purchases` | Purchase orders, goods receiving, returns |
 | Customers | `/api/v1/customers` | Customer CRUD, loyalty points |
-| E-Commerce | `/api/v1/ecommerce` | Public catalog, featured products, categories, brands, checkout |
+| E-Commerce | `/api/v1/ecommerce` | `GET /catalog`, `GET /products/:id`, `GET /products/:id/related?limit=12`, categories, brands, `POST /checkout` |
 | Cart | `/api/v1/cart` | View cart, add, update, remove, clear |
 | Orders | `/api/v1/orders` | List, detail, status transitions, cancel, tracking |
 | Payments | `/api/v1/payments` | Create KHQR/COD/cash payment, verify, callback, refund |

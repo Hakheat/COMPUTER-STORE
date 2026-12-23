@@ -177,6 +177,22 @@ export const telegramController = {
 
   async simulateShopOrder(req, res) {
     const db = getDatabase();
+    const [allBranches, allWarehouses] = await Promise.all([
+      db.findAll('branches'),
+      db.findAll('warehouses'),
+    ]);
+    const requestedBranchId = String(req.body.branchId || '').trim();
+    const selectedBranch =
+      (requestedBranchId && allBranches.find((b) => b.id === requestedBranchId && b.status !== 'inactive')) ||
+      allBranches.find((b) => b.id === 'br_pp_hq') ||
+      allBranches[0];
+    const resolvedBranchId = selectedBranch?.id || 'br_pp_hq';
+    const selectedWarehouse =
+      allWarehouses.find((w) => w.branchId === resolvedBranchId) ||
+      allWarehouses.find((w) => w.id === 'wh_pp_main') ||
+      allWarehouses[0];
+    const resolvedWarehouseId = selectedWarehouse?.id || 'wh_pp_main';
+
     const customer = await db.insert('customers', {
       code: `TG-${Date.now().toString().slice(-6)}`,
       name: req.body.customerName,
@@ -192,8 +208,8 @@ export const telegramController = {
       payload: {
         channel: 'telegram',
         customerId: customer.id,
-        branchId: 'br_pp_hq',
-        warehouseId: 'wh_pp_main',
+        branchId: resolvedBranchId,
+        warehouseId: resolvedWarehouseId,
         items: req.body.items,
         paymentMethod: req.body.paymentMethod,
         shippingAddress: req.body.shippingAddress,

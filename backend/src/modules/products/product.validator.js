@@ -9,6 +9,7 @@ export const createProductSchema = z.object({
   categoryId: z.string().min(1),
   subCategory: z.string().max(120).optional().default(''),
   brandId: z.string().min(1),
+  branchId: z.string().trim().max(120).optional().nullable(),
   model: z.string().max(100).optional().default(''),
   costPrice: z.number().nonnegative(),
   sellingPrice: z.number().nonnegative(),
@@ -28,7 +29,11 @@ export const createProductSchema = z.object({
   featured: z.boolean().optional().default(false),
   status: z.enum(['active', 'inactive']).optional().default('active'),
   lowStockThreshold: z.number().int().min(0).optional().default(5),
-  images: z.array(z.string()).optional().default([]),
+  images: z
+    .array(z.string().trim().min(1).max(2048))
+    .max(30)
+    .optional()
+    .default([]),
   specs: z.record(z.string()).optional().default({}),
   tags: z.array(z.string()).optional().default([]),
 });

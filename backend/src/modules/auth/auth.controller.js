@@ -28,6 +28,11 @@ export const authController = {
     if (!user) throw new UnauthorizedError('Invalid email or password');
 
     const role = await db.findById('roles', user.roleId);
+    const allBranches = await db.findAll('branches');
+    const isSuperAdmin = role?.code === 'SUPER_ADMIN';
+    const assignedBranches = isSuperAdmin
+      ? allBranches
+      : allBranches.filter((b) => (user.branchIds || []).includes(b.id));
     const token = signJwt({ sub: user.id, roleCode: role?.code || 'CUSTOMER' });
     await logAudit({
       req: { ...req, user: { id: user.id, email: user.email } },
@@ -36,7 +41,17 @@ export const authController = {
       entityId: user.id,
     });
 
-    return sendSuccess(res, { token, user: sanitizeUser(user, role) }, 'Login successful');
+    return sendSuccess(
+      res,
+      {
+        token,
+        user: {
+          ...sanitizeUser(user, role),
+          branches: assignedBranches.map((b) => ({ id: b.id, code: b.code, name: b.name })),
+        },
+      },
+      'Login successful'
+    );
   },
 
   async register(req, res) {

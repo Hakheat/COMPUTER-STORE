@@ -52,14 +52,16 @@ export const ecommerceController = {
 
     const mapped = products.map((p) => {
       const available = stockByProduct.get(p.id) || 0;
+      const cleanImages = Array.isArray(p.images) ? p.images.map((u) => String(u || '').trim()).filter(Boolean) : [];
       return {
-        ...existingWebsiteAdapter.mapProductForStorefront(p),
+        ...existingWebsiteAdapter.mapProductForStorefront({ ...p, images: cleanImages }),
         categoryId: p.categoryId,
         subCategory: p.subCategory || '',
         brandId: p.brandId,
         model: p.model || '',
         ram: p.ram || '',
         storage: p.storage || '',
+        color: p.color || '',
         specs: p.specs || {},
         tags: p.tags || [],
         description: p.description,
@@ -87,14 +89,90 @@ export const ecommerceController = {
     if (!product || product.status !== 'active') throw new NotFoundError('Product not found');
     const inventory = await db.findAll('inventory', (i) => i.productId === product.id);
     const availableStock = inventory.reduce((s, row) => s + Math.max(0, row.quantity - row.reservedQuantity), 0);
+    const cleanImages = Array.isArray(product.images) ? product.images.map((u) => String(u || '').trim()).filter(Boolean) : [];
     const result = {
       ...product,
+      images: cleanImages,
       effectivePrice: Number(product.discountPrice) > 0 ? Number(product.discountPrice) : Number(product.sellingPrice),
       availableStock,
+      inStock: availableStock > 0,
     };
     await cacheService.set(cacheKey, result, 30);
     res.setHeader('X-Cache', 'MISS');
     return sendSuccess(res, result);
+  },
+
+  async getRelatedProducts(req, res) {
+    const productId = req.params.id;
+    const limit = Math.min(24, Math.max(1, Number(req.query.limit) || 12));
+    const cacheKey = `web:related:${productId}:${limit}`;
+    const cached = await cacheService.get(cacheKey);
+    res.setHeader('Cache-Control', 'public, max-age=30, stale-while-revalidate=60');
+    if (cached) {
+      res.setHeader('X-Cache', 'HIT');
+      return sendSuccess(res, cached);
+    }
+
+    const db = getDatabase();
+    const [target, products, inventory] = await Promise.all([
+      db.findById('products', productId),
+      db.findAll('products', (p) => p.status === 'active'),
+      db.findAll('inventory'),
+    ]);
+    if (!target || target.status !== 'active') throw new NotFoundError('Product not found');
+
+    const stockByProduct = new Map();
+    for (const row of inventory) {
+      const avail = Math.max(0, Number(row.quantity || 0) - Number(row.reservedQuantity || 0));
+      stockByProduct.set(row.productId, (stockByProduct.get(row.productId) || 0) + avail);
+    }
+
+    const targetPrice = Number(target.discountPrice) > 0 ? Number(target.discountPrice) : Number(target.sellingPrice || 0);
+    const targetSub = String(target.subCategory || '').toLowerCase();
+    const targetTags = new Set(Array.isArray(target.tags) ? target.tags.map((t) => String(t).toLowerCase()) : []);
+
+    const scored = products
+      .filter((p) => p.id !== target.id)
+      .map((p) => {
+        let score = 0;
+        if (target.brandId && p.brandId === target.brandId) score += 5;
+        if (targetSub && String(p.subCategory || '').toLowerCase() === targetSub) score += 4;
+        if (target.categoryId && p.categoryId === target.categoryId) score += 3;
+        if (targetTags.size > 0 && Array.isArray(p.tags)) {
+          if (p.tags.some((t) => targetTags.has(String(t).toLowerCase()))) score += 2;
+        }
+        const pPrice = Number(p.discountPrice) > 0 ? Number(p.discountPrice) : Number(p.sellingPrice || 0);
+        const diff = Math.abs(pPrice - targetPrice);
+        if (diff <= 300) score += 2;
+        else if (diff <= 600) score += 1;
+        return { product: p, score };
+      });
+
+    scored.sort((a, b) => b.score - a.score);
+
+    const related = scored.slice(0, limit).map(({ product: p }) => {
+      const available = stockByProduct.get(p.id) || 0;
+      const cleanImages = Array.isArray(p.images) ? p.images.map((u) => String(u || '').trim()).filter(Boolean) : [];
+      return {
+        ...existingWebsiteAdapter.mapProductForStorefront({ ...p, images: cleanImages }),
+        categoryId: p.categoryId,
+        subCategory: p.subCategory || '',
+        brandId: p.brandId,
+        model: p.model || '',
+        ram: p.ram || '',
+        storage: p.storage || '',
+        color: p.color || '',
+        specs: p.specs || {},
+        tags: p.tags || [],
+        description: p.description,
+        availableStock: available,
+        inStock: available > 0,
+      };
+    });
+
+    await cacheService.set(cacheKey, related, 30);
+    res.setHeader('X-Cache', 'MISS');
+    return sendSuccess(res, related);
   },
 
   async getCategories(_req, res) {
@@ -246,6 +324,7 @@ export const ecommerceController = {
   async getBranding(_req, res) {
     const cacheKey = 'web:branding';
     const cached = await cacheService.get(cacheKey);
+    res.setHeader('Cache-Control', 'public, max-age=30, stale-while-revalidate=60');
     if (cached) {
       res.setHeader('X-Cache', 'HIT');
       return sendSuccess(res, cached);
@@ -325,8 +404,46 @@ export const ecommerceController = {
     return sendSuccess(res, saved, 'Contact settings updated');
   },
 
+  async getBranches(_req, res) {
+    const cacheKey = 'web:branches';
+    const cached = await cacheService.get(cacheKey);
+    if (cached) {
+      res.setHeader('X-Cache', 'HIT');
+      return sendSuccess(res, cached);
+    }
+    const db = getDatabase();
+    const branches = (await db.findAll('branches'))
+      .filter((b) => b.status !== 'inactive')
+      .map((b) => ({
+        id: b.id,
+        name: b.name,
+        code: b.code || '',
+        city: b.city || '',
+        address: b.address || '',
+      }));
+    await cacheService.set(cacheKey, branches, 60);
+    res.setHeader('X-Cache', 'MISS');
+    return sendSuccess(res, branches);
+  },
+
   async checkout(req, res) {
     const db = getDatabase();
+    const [allBranches, allWarehouses] = await Promise.all([
+      db.findAll('branches'),
+      db.findAll('warehouses'),
+    ]);
+    const requestedBranchId = String(req.body.branchId || '').trim();
+    const selectedBranch =
+      (requestedBranchId && allBranches.find((b) => b.id === requestedBranchId && b.status !== 'inactive')) ||
+      allBranches.find((b) => b.id === 'br_pp_hq') ||
+      allBranches[0];
+    const resolvedBranchId = selectedBranch?.id || 'br_pp_hq';
+    const selectedWarehouse =
+      allWarehouses.find((w) => w.branchId === resolvedBranchId) ||
+      allWarehouses.find((w) => w.id === 'wh_pp_main') ||
+      allWarehouses[0];
+    const resolvedWarehouseId = selectedWarehouse?.id || 'wh_pp_main';
+
     const customer = await db.insert('customers', {
       code: `WEB-${Date.now().toString().slice(-6)}`,
       name: req.body.customerName,
@@ -342,8 +459,8 @@ export const ecommerceController = {
       payload: {
         channel: 'ecommerce',
         customerId: customer.id,
-        branchId: 'br_pp_hq',
-        warehouseId: 'wh_pp_main',
+        branchId: resolvedBranchId,
+        warehouseId: resolvedWarehouseId,
         items: req.body.items,
         paymentMethod: req.body.paymentMethod,
         couponCode: req.body.couponCode,
@@ -426,5 +543,64 @@ export const ecommerceController = {
     }
 
     return sendSuccess(res, verification);
+  },
+
+  async trackView(req, res) {
+    const ua = String(req.headers['user-agent'] || '');
+    // Skip automated crawlers/bots for accurate human visitor counts
+    if (/bot|crawl|spider|slurp|lighthouse|headless|facebookexternalhit|preview/i.test(ua)) {
+      return sendSuccess(res, { recorded: false, reason: 'bot' });
+    }
+
+    const db = getDatabase();
+    const today = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Phnom_Penh',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date());
+
+    const rawVisitorId = String(req.body?.visitorId || '').trim();
+    const fallbackIp = String(req.headers['x-forwarded-for'] || req.socket?.remoteAddress || 'anon').split(',')[0].trim();
+    const visitorKey = (rawVisitorId || `${fallbackIp}:${ua}`).slice(0, 128);
+    const path = String(req.body?.path || '/').slice(0, 200);
+
+    const existing = await db.findById('siteVisits', today);
+    if (!existing) {
+      const created = await db.insert('siteVisits', {
+        id: today,
+        date: today,
+        views: 1,
+        uniqueVisitors: [visitorKey],
+        uniqueCount: 1,
+        lastPath: path,
+      });
+      return sendSuccess(res, {
+        recorded: true,
+        date: today,
+        views: created.views,
+        uniqueVisitors: created.uniqueCount,
+      });
+    }
+
+    const visitors = Array.isArray(existing.uniqueVisitors) ? existing.uniqueVisitors : [];
+    const isNewVisitor = !visitors.includes(visitorKey);
+    const nextVisitors = isNewVisitor && visitors.length < 50000 ? [...visitors, visitorKey] : visitors;
+    const nextUniqueCount = isNewVisitor ? Number(existing.uniqueCount || visitors.length) + 1 : Number(existing.uniqueCount || visitors.length);
+    const nextViews = Number(existing.views || 0) + 1;
+
+    await db.update('siteVisits', today, {
+      views: nextViews,
+      uniqueVisitors: nextVisitors,
+      uniqueCount: nextUniqueCount,
+      lastPath: path,
+    });
+
+    return sendSuccess(res, {
+      recorded: true,
+      date: today,
+      views: nextViews,
+      uniqueVisitors: nextUniqueCount,
+    });
   },
 };

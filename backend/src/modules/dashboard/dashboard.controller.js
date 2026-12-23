@@ -1,5 +1,6 @@
 import { getDatabase } from '../../database/index.js';
 import { appConfig } from '../../config/app.config.js';
+import { resolveBranchScope } from '../../common/helpers/branch-scope.helper.js';
 import { convertUsdToKhr, sendSuccess } from '../../common/helpers/response.helper.js';
 import { cacheService } from '../../common/cache/cache.service.js';
 
@@ -29,9 +30,9 @@ function buildTimeline(orders, customers, totalUnits, range) {
 export const dashboardController = {
   async getOverview(req, res) {
     const start = Date.now();
-    const branchId = req.query.branchId || '';
+    const branchScope = resolveBranchScope(req);
     const range = req.query.range || 'all';
-    const cacheKey = `dashboard:${branchId || 'all'}:${range}`;
+    const cacheKey = `dashboard:${branchScope.cacheKey()}:${range}`;
 
     const cached = await cacheService.get(cacheKey);
     if (cached) {
@@ -52,8 +53,8 @@ export const dashboardController = {
       db.findAll('warranties'),
     ]);
 
-    const orders = branchId ? allOrders.filter((o) => o.branchId === branchId) : allOrders;
-    const inventory = branchId ? allInventory.filter((i) => i.branchId === branchId) : allInventory;
+    const orders = allOrders.filter((o) => branchScope.matches(o.branchId));
+    const inventory = allInventory.filter((i) => branchScope.matches(i.branchId));
     const pMap = Object.fromEntries(products.map((p) => [p.id, p]));
 
     const validOrders = orders.filter((o) => o.status !== 'cancelled' && o.status !== 'refunded');
@@ -69,7 +70,11 @@ export const dashboardController = {
       .filter((row) => row.quantity <= 0)
       .map((row) => ({ ...row, productName: pMap[row.productId]?.name || '', sku: pMap[row.productId]?.sku || '' }));
 
-    const branchPerformance = branches.map((b) => {
+    const visibleBranches = branchScope.isSuperAdmin
+      ? branches
+      : branches.filter((b) => (branchScope.allowedBranchIds || []).includes(b.id));
+
+    const branchPerformance = visibleBranches.map((b) => {
       const branchOrders = allOrders.filter((o) => o.branchId === b.id);
       return {
         branchId: b.id,
@@ -88,9 +93,9 @@ export const dashboardController = {
         end: timeline[timeline.length - 1]?.date || '',
         activeDays,
       },
-      branches: branches.map((b) => ({ id: b.id, name: b.name, code: b.code })),
+      branches: visibleBranches.map((b) => ({ id: b.id, name: b.name, code: b.code })),
       kpis: {
-        branchCount: branchId ? 1 : branches.length,
+        branchCount: branchScope.activeBranchId ? 1 : visibleBranches.length,
         totalRevenueUsd: Number(totalRevenueUsd.toFixed(2)),
         totalRevenueKhr: convertUsdToKhr(totalRevenueUsd, appConfig.khrExchangeRate),
         avgRevenuePerDayUsd: Number((totalRevenueUsd / Math.max(activeDays, 1)).toFixed(2)),

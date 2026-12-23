@@ -10,6 +10,10 @@ apiClient.interceptors.request.use((config) => {
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;
   }
+  const activeBranchId = localStorage.getItem('ep_active_branch');
+  if (activeBranchId) {
+    config.headers['X-Branch-Id'] = activeBranchId;
+  }
   return config;
 });
 
@@ -19,6 +23,7 @@ apiClient.interceptors.response.use(
     if (error?.response?.status === 401) {
       localStorage.removeItem('ep_token');
       localStorage.removeItem('ep_user');
+      localStorage.removeItem('ep_active_branch');
     }
     return Promise.reject(error);
   }

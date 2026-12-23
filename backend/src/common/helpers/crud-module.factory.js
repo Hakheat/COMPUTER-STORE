@@ -16,6 +16,8 @@ export function createCrudRouter({
   searchFields = ['name', 'code'],
   sanitize = (item) => item,
   beforeCreate = null,
+  beforeUpdate = null,
+  afterDelete = null,
   publicRead = false,
 }) {
   const router = Router();
@@ -72,7 +74,8 @@ export function createCrudRouter({
     ...(updateSchema ? [validate(updateSchema)] : []),
     asyncHandler(async (req, res) => {
       const db = getDatabase();
-      const updated = await db.update(collection, req.params.id, req.body);
+      const payload = beforeUpdate ? await beforeUpdate(req.body, req.params.id, db) : req.body;
+      const updated = await db.update(collection, req.params.id, payload);
       if (!updated) throw new NotFoundError(`${moduleName} not found`);
       await logAudit({ req, action: `${moduleName}.update`, module: moduleName, entityId: updated.id });
       return sendSuccess(res, sanitize(updated), `${moduleName} updated`);
@@ -86,6 +89,7 @@ export function createCrudRouter({
       const db = getDatabase();
       const deleted = await db.delete(collection, req.params.id);
       if (!deleted) throw new NotFoundError(`${moduleName} not found`);
+      if (afterDelete) await afterDelete(req.params.id, db);
       await logAudit({ req, action: `${moduleName}.delete`, module: moduleName, entityId: req.params.id });
       return sendSuccess(res, { id: req.params.id }, `${moduleName} deleted`);
     })

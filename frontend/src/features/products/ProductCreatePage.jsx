@@ -1,10 +1,52 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Save, Upload, Loader2 } from 'lucide-react';
+import { ArrowLeft, ChevronLeft, ChevronRight, Loader2, Plus, Save, Star, Upload, X } from 'lucide-react';
 import { apiClient, getApiErrorMessage } from '../../services/api/client.js';
 import { useApp } from '../../contexts/AppContext.jsx';
+import { useAuth } from '../../contexts/AuthContext.jsx';
 import { Button, Card, ErrorState } from '../../components/ui/index.jsx';
+
+const MAX_IMAGES = 30;
+
+async function fileToOptimizedDataUri(file) {
+  const rawUri = await new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
+
+  // Skip compression for small files (< 1.2 MB) or non-raster formats
+  if (file.size < 1.2 * 1024 * 1024 || !/^image\/(jpeg|jpg|png|webp)$/i.test(file.type)) {
+    return rawUri;
+  }
+
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      const maxDim = 1600;
+      let { width, height } = img;
+      if (width > maxDim || height > maxDim) {
+        const scale = Math.min(maxDim / width, maxDim / height);
+        width = Math.round(width * scale);
+        height = Math.round(height * scale);
+      }
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        resolve(rawUri);
+        return;
+      }
+      ctx.drawImage(img, 0, 0, width, height);
+      resolve(canvas.toDataURL('image/jpeg', 0.85));
+    };
+    img.onerror = () => resolve(rawUri);
+    img.src = rawUri;
+  });
+}
 
 const inputCls =
   'w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/70 px-3.5 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/40';
@@ -14,10 +56,14 @@ export function ProductCreatePage() {
   const { id } = useParams();
   const isEdit = Boolean(id);
   const { t } = useApp();
+  const { isSuperAdmin, activeBranchId } = useAuth();
   const navigate = useNavigate();
   const qc = useQueryClient();
   const [errorMsg, setErrorMsg] = useState('');
   const [uploading, setUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState({ done: 0, total: 0 });
+  const [dragActive, setDragActive] = useState(false);
+  const [newImageUrl, setNewImageUrl] = useState('');
   const [khrRate, setKhrRate] = useState(Number(import.meta.env.VITE_KHR_EXCHANGE_RATE || 4100));
 
   const [form, setForm] = useState({
@@ -28,6 +74,7 @@ export function ProductCreatePage() {
     categoryId: 'cat_laptop',
     subCategory: '',
     brandId: 'brd_apple',
+    branchId: activeBranchId || '',
     model: '',
     costPrice: '',
     sellingPrice: '',
@@ -42,7 +89,7 @@ export function ProductCreatePage() {
     status: 'active',
     trackSerial: true,
     featured: false,
-    imageUrl: '',
+    images: [],
     description: '',
   });
 
@@ -54,6 +101,11 @@ export function ProductCreatePage() {
   const { data: brands = [] } = useQuery({
     queryKey: ['brands'],
     queryFn: async () => (await apiClient.get('/brands', { params: { limit: 100 } })).data.data,
+  });
+
+  const { data: branches = [] } = useQuery({
+    queryKey: ['branches'],
+    queryFn: async () => (await apiClient.get('/branches')).data.data || [],
   });
 
   const { data: existingProduct, isLoading: loadingProduct } = useQuery({
@@ -73,6 +125,7 @@ export function ProductCreatePage() {
         categoryId: existingProduct.categoryId || 'cat_laptop',
         subCategory: existingProduct.subCategory || '',
         brandId: existingProduct.brandId || 'brd_apple',
+        branchId: existingProduct.branchId || '',
         model: existingProduct.model || '',
         costPrice: existingProduct.costPrice ?? '',
         sellingPrice: existingProduct.sellingPrice ?? '',
@@ -87,7 +140,7 @@ export function ProductCreatePage() {
         status: existingProduct.status || 'active',
         trackSerial: Boolean(existingProduct.trackSerial),
         featured: Boolean(existingProduct.featured),
-        imageUrl: Array.isArray(existingProduct.images) && existingProduct.images[0] ? existingProduct.images[0] : '',
+        images: Array.isArray(existingProduct.images) ? existingProduct.images.filter(Boolean) : [],
         description: existingProduct.description || '',
       });
     }
@@ -125,28 +178,101 @@ export function ProductCreatePage() {
     return Math.round(Number(usdVal) * rate);
   }
 
-  async function handleFileUpload(e) {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setErrorMsg('');
+  async function uploadFiles(fileList) {
+    const rawFiles = Array.from(fileList || []).filter((f) => f && f.type.startsWith('image/'));
+    if (!rawFiles.length) return;
+
+    const remainingSlots = Math.max(0, MAX_IMAGES - form.images.length);
+    if (remainingSlots <= 0) {
+      setErrorMsg(`Maximum ${MAX_IMAGES} images allowed per product.`);
+      return;
+    }
+
+    const files = rawFiles.slice(0, remainingSlots);
+    if (rawFiles.length > remainingSlots) {
+      setErrorMsg(`Only uploaded ${remainingSlots} photo(s) (maximum ${MAX_IMAGES} images per product).`);
+    } else {
+      setErrorMsg('');
+    }
+
     setUploading(true);
+    setUploadProgress({ done: 0, total: files.length });
+    const uploadedUrls = [];
     try {
-      const dataUri = await new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(reader.result);
-        reader.onerror = reject;
-        reader.readAsDataURL(file);
-      });
-      const { data } = await apiClient.post('/uploads/image', {
-        image: dataUri,
-        folder: 'electro-erp/products',
-      });
-      updateField('imageUrl', data.data.url);
+      for (let i = 0; i < files.length; i += 1) {
+        const dataUri = await fileToOptimizedDataUri(files[i]);
+        const { data } = await apiClient.post('/uploads/image', {
+          image: dataUri,
+          folder: 'electro-erp/products',
+        });
+        if (data?.data?.url) {
+          uploadedUrls.push(data.data.url);
+        }
+        setUploadProgress({ done: i + 1, total: files.length });
+      }
+      if (uploadedUrls.length > 0) {
+        setForm((prev) => ({
+          ...prev,
+          images: [...prev.images, ...uploadedUrls].slice(0, MAX_IMAGES),
+        }));
+      }
     } catch (err) {
+      if (uploadedUrls.length > 0) {
+        setForm((prev) => ({
+          ...prev,
+          images: [...prev.images, ...uploadedUrls].slice(0, MAX_IMAGES),
+        }));
+      }
       setErrorMsg(getApiErrorMessage(err));
     } finally {
       setUploading(false);
+      setUploadProgress({ done: 0, total: 0 });
     }
+  }
+
+  async function handleFileUpload(e) {
+    const files = e.target.files;
+    e.target.value = '';
+    await uploadFiles(files);
+  }
+
+  function handleAddImageUrl() {
+    const parts = newImageUrl
+      .split(/[\n,]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (!parts.length) return;
+    setForm((prev) => ({
+      ...prev,
+      images: [...prev.images, ...parts].slice(0, MAX_IMAGES),
+    }));
+    setNewImageUrl('');
+  }
+
+  function handleRemoveImage(idx) {
+    setForm((prev) => ({ ...prev, images: prev.images.filter((_, i) => i !== idx) }));
+  }
+
+  function handleSetMainImage(idx) {
+    if (idx === 0) return;
+    setForm((prev) => {
+      const next = [...prev.images];
+      const [picked] = next.splice(idx, 1);
+      next.unshift(picked);
+      return { ...prev, images: next };
+    });
+  }
+
+  function handleMoveImage(idx, dir) {
+    setForm((prev) => {
+      const target = idx + dir;
+      if (target < 0 || target >= prev.images.length) return prev;
+      const next = [...prev.images];
+      const temp = next[idx];
+      next[idx] = next[target];
+      next[target] = temp;
+      return { ...prev, images: next };
+    });
   }
 
   function handleSubmit(e) {
@@ -165,6 +291,7 @@ export function ProductCreatePage() {
       categoryId: form.categoryId,
       subCategory: form.subCategory.trim(),
       brandId: form.brandId,
+      branchId: form.branchId ? form.branchId : null,
       model: form.model.trim(),
       costPrice: costUsd,
       sellingPrice: sellUsd,
@@ -184,7 +311,7 @@ export function ProductCreatePage() {
       status: form.status,
       trackSerial: Boolean(form.trackSerial),
       featured: Boolean(form.featured),
-      images: form.imageUrl.trim() ? [form.imageUrl.trim()] : [],
+      images: form.images.map((u) => u.trim()).filter(Boolean),
       description: form.description.trim(),
     });
   }
@@ -280,6 +407,21 @@ export function ProductCreatePage() {
                 <option value="">— Select Series / Sub-Category —</option>
                 {(brands.find((b) => b.id === form.brandId)?.series || []).map((s) => (
                   <option key={s} value={s}>{s}</option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className={labelCls}>Branch Scope</label>
+              <select
+                value={form.branchId}
+                onChange={(e) => updateField('branchId', e.target.value)}
+                className={inputCls}
+              >
+                {isSuperAdmin && <option value="">Shared (All Branches)</option>}
+                {branches.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.name} ({b.catalogMode === 'separate' ? 'Separate' : 'Shared'})
+                  </option>
                 ))}
               </select>
             </div>
@@ -405,37 +547,169 @@ export function ProductCreatePage() {
           </div>
         </section>
 
-        {/* Section 4: Product Image (Cloudinary) */}
+        {/* Section 4: Product Images & Thumbnails (Cloudinary) */}
         <section className="pt-6 space-y-4">
-          <h2 className="text-sm font-bold text-slate-900 dark:text-white">Product Image</h2>
-          <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-center">
-            <label className="md:col-span-5 flex flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-slate-200 dark:border-slate-700 hover:border-blue-500 bg-slate-50/70 dark:bg-slate-800/40 p-5 cursor-pointer transition">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-bold text-slate-900 dark:text-white">
+                Product Images &amp; Thumbnails
+              </h2>
+            </div>
+            <div className="flex items-center gap-3">
+              {form.images.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setForm((prev) => ({ ...prev, images: [] }))}
+                  className="text-xs font-semibold text-rose-600 hover:underline"
+                >
+                  Clear all
+                </button>
+              )}
+              <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 tabular-nums">
+                {form.images.length} / {MAX_IMAGES} photos
+              </span>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-stretch">
+            <label
+              onDragOver={(e) => {
+                e.preventDefault();
+                setDragActive(true);
+              }}
+              onDragLeave={() => setDragActive(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setDragActive(false);
+                uploadFiles(e.dataTransfer.files);
+              }}
+              className={`md:col-span-6 flex flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed p-5 cursor-pointer transition ${
+                dragActive
+                  ? 'border-blue-500 bg-blue-50/70 dark:bg-blue-950/30'
+                  : 'border-slate-200 dark:border-slate-700 hover:border-blue-500 bg-slate-50/70 dark:bg-slate-800/40'
+              }`}
+            >
               {uploading ? (
                 <Loader2 className="h-5 w-5 animate-spin text-blue-600" />
               ) : (
                 <Upload className="h-5 w-5 text-slate-400" />
               )}
               <span className="text-xs font-medium text-slate-600 dark:text-slate-300 text-center">
-                {uploading ? 'Uploading to Cloudinary...' : 'Click to upload image (PNG, JPG, WebP)'}
+                {uploading
+                  ? `Uploading ${uploadProgress.done}/${uploadProgress.total} photos...`
+                  : 'Click or drag & drop multiple photos (PNG, JPG, WebP, HEIC)'}
               </span>
-              <input type="file" accept="image/*" onChange={handleFileUpload} className="hidden" disabled={uploading} />
-            </label>
-
-            <div className="md:col-span-5">
-              <label className={labelCls}>Or paste Image URL</label>
-              <input placeholder="https://..." value={form.imageUrl} onChange={(e) => updateField('imageUrl', e.target.value)} className={inputCls} />
-            </div>
-
-            <div className="md:col-span-2 flex justify-center">
-              {form.imageUrl ? (
-                <img src={form.imageUrl} alt="Preview" className="h-24 w-24 object-cover rounded-xl border border-slate-200 dark:border-slate-700" />
-              ) : (
-                <div className="h-24 w-24 rounded-xl border border-dashed border-slate-200 dark:border-slate-700 flex items-center justify-center text-[11px] text-slate-400">
-                  Preview
+              {uploading && uploadProgress.total > 0 && (
+                <div className="w-full max-w-[220px] h-1.5 rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden mt-1">
+                  <div
+                    className="h-full bg-blue-600 transition-all duration-200"
+                    style={{ width: `${Math.round((uploadProgress.done / uploadProgress.total) * 100)}%` }}
+                  />
                 </div>
               )}
+              <input
+                type="file"
+                accept="image/*,.heic,.heif"
+                multiple
+                onChange={handleFileUpload}
+                className="hidden"
+                disabled={uploading || form.images.length >= MAX_IMAGES}
+              />
+            </label>
+
+            <div className="md:col-span-6 flex flex-col justify-center">
+              <label className={labelCls}>Or paste Image URL(s) (comma or new line)</label>
+              <div className="flex gap-2">
+                <input
+                  placeholder="https://img1.jpg, https://img2.jpg"
+                  value={newImageUrl}
+                  onChange={(e) => setNewImageUrl(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleAddImageUrl();
+                    }
+                  }}
+                  className={inputCls}
+                />
+                <Button type="button" variant="outline" onClick={handleAddImageUrl} className="shrink-0">
+                  <Plus className="h-4 w-4" />
+                  Add
+                </Button>
+              </div>
             </div>
           </div>
+
+          {form.images.length > 0 && (
+            <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 gap-3 pt-1">
+              {form.images.map((url, idx) => (
+                <div
+                  key={`${url}-${idx}`}
+                  className={`group relative rounded-xl overflow-hidden border bg-white dark:bg-slate-900 ${
+                    idx === 0
+                      ? 'border-blue-500 ring-2 ring-blue-500/20'
+                      : 'border-slate-200 dark:border-slate-700'
+                  }`}
+                >
+                  <div className="aspect-square bg-slate-50 dark:bg-slate-800">
+                    <img src={url} alt={`Product thumbnail ${idx + 1}`} className="w-full h-full object-cover" />
+                  </div>
+
+                  {idx === 0 && (
+                    <span className="absolute top-1.5 left-1.5 rounded-md bg-blue-600 px-1.5 py-0.5 text-[10px] font-bold text-white shadow">
+                      Main
+                    </span>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => handleRemoveImage(idx)}
+                    title="Remove image"
+                    aria-label="Remove image"
+                    className="absolute top-1.5 right-1.5 h-6 w-6 rounded-full bg-slate-900/75 text-white flex items-center justify-center hover:bg-rose-600 transition"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+
+                  <div className="flex items-center justify-between gap-1 px-1.5 py-1 bg-slate-50 dark:bg-slate-800/90 border-t border-slate-100 dark:border-slate-700/80">
+                    <button
+                      type="button"
+                      onClick={() => handleMoveImage(idx, -1)}
+                      disabled={idx === 0}
+                      title="Move left"
+                      aria-label="Move image left"
+                      className="p-0.5 rounded text-slate-500 hover:text-slate-900 dark:hover:text-white disabled:opacity-30"
+                    >
+                      <ChevronLeft className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleSetMainImage(idx)}
+                      disabled={idx === 0}
+                      title={idx === 0 ? 'Main image' : 'Set as main image'}
+                      className={`inline-flex items-center gap-0.5 text-[10px] font-semibold px-1 py-0.5 rounded transition ${
+                        idx === 0
+                          ? 'text-blue-600 dark:text-blue-400'
+                          : 'text-slate-500 hover:text-blue-600 dark:hover:text-blue-400'
+                      }`}
+                    >
+                      <Star className={`h-3 w-3 ${idx === 0 ? 'fill-current' : ''}`} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleMoveImage(idx, 1)}
+                      disabled={idx === form.images.length - 1}
+                      title="Move right"
+                      aria-label="Move image right"
+                      className="p-0.5 rounded text-slate-500 hover:text-slate-900 dark:hover:text-white disabled:opacity-30"
+                    >
+                      <ChevronRight className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </section>
       </Card>
     </form>

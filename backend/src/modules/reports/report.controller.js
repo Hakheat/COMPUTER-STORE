@@ -1,11 +1,13 @@
 import { getDatabase } from '../../database/index.js';
+import { resolveBranchScope } from '../../common/helpers/branch-scope.helper.js';
 import { sendSuccess } from '../../common/helpers/response.helper.js';
 import { cacheService } from '../../common/cache/cache.service.js';
 
 export const reportController = {
-  async getSummary(_req, res) {
+  async getSummary(req, res) {
     const start = Date.now();
-    const cacheKey = 'reports:summary';
+    const branchScope = resolveBranchScope(req);
+    const cacheKey = `reports:summary:${branchScope.cacheKey()}`;
     const cached = await cacheService.get(cacheKey);
     if (cached) {
       res.set('X-Cache', 'HIT');
@@ -13,7 +15,7 @@ export const reportController = {
       return sendSuccess(res, cached);
     }
     const db = getDatabase();
-    const [orders, payments, inventory, products, branches, repairs, warranties] = await Promise.all([
+    const [allOrders, allPayments, allInventory, products, allBranches, repairs, warranties] = await Promise.all([
       db.findAll('orders'),
       db.findAll('payments'),
       db.findAll('inventory'),
@@ -22,6 +24,27 @@ export const reportController = {
       db.findAll('repairs'),
       db.findAll('warranties'),
     ]);
+
+    const activeBranchObj = branchScope.activeBranchId
+      ? allBranches.find((b) => b.id === branchScope.activeBranchId)
+      : null;
+    const isSharedRevenue =
+      !branchScope.isSuperAdmin &&
+      activeBranchObj?.revenueMode === 'shared';
+
+    const matchBranch = (branchId) => (isSharedRevenue ? true : branchScope.matches(branchId));
+    const orderBranchMap = new Map(allOrders.map((o) => [o.id, o.branchId]));
+
+    const orders = allOrders.filter((o) => matchBranch(o.branchId));
+    const payments = allPayments.filter((p) => {
+      const bId = orderBranchMap.get(p.orderId);
+      if (!bId) return branchScope.isSuperAdmin || isSharedRevenue;
+      return matchBranch(bId);
+    });
+    const inventory = allInventory.filter((i) => matchBranch(i.branchId));
+    const branches = branchScope.isSuperAdmin || isSharedRevenue
+      ? allBranches
+      : allBranches.filter((b) => branchScope.matches(b.id));
     const pMap = Object.fromEntries(products.map((p) => [p.id, p]));
     const activeOrders = orders.filter((o) => !['cancelled', 'refunded'].includes(o.status));
     const revenueUsd = activeOrders.reduce((s, o) => s + Number(o.totalUsd || 0), 0);
@@ -127,18 +150,40 @@ export const reportController = {
 
   async getAnalytics(req, res) {
     const start = Date.now();
-    const branchId = req.query.branchId || '';
+    const branchScope = resolveBranchScope(req);
     const days = Math.min(365, Math.max(7, Number(req.query.days) || 30));
-    const cacheKey = `reports:analytics:${branchId || 'all'}:${days}`;
+    const cacheKey = `reports:analytics:${branchScope.cacheKey()}:${days}`;
+    const db = getDatabase();
+    const todayDate = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Phnom_Penh',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date());
+    const todayVisitDoc = await db.findById('siteVisits', todayDate);
+    const websiteViewsToday = Number(todayVisitDoc?.views || 0);
+    const uniqueVisitorsToday = Number(
+      todayVisitDoc?.uniqueCount ?? (Array.isArray(todayVisitDoc?.uniqueVisitors) ? todayVisitDoc.uniqueVisitors.length : 0)
+    );
+
     const cached = await cacheService.get(cacheKey);
     if (cached) {
       res.set('X-Cache', 'HIT');
       res.set('X-Response-Time', `${Date.now() - start}ms`);
-      return sendSuccess(res, cached);
+      return sendSuccess(res, {
+        ...cached,
+        kpis: {
+          ...cached.kpis,
+          websiteViewsToday,
+          uniqueVisitorsToday,
+        },
+        trend: (cached.trend || []).map((pt) =>
+          pt.date === todayDate ? { ...pt, viewers: websiteViewsToday } : pt
+        ),
+      });
     }
-    const db = getDatabase();
 
-    const [allOrders, payments, products, categories, customers, allInventory, branches, repairs] = await Promise.all([
+    const [allOrders, allPayments, products, categories, customers, allInventory, branches, repairs, siteVisits] = await Promise.all([
       db.findAll('orders'),
       db.findAll('payments'),
       db.findAll('products'),
@@ -147,12 +192,29 @@ export const reportController = {
       db.findAll('inventory'),
       db.findAll('branches'),
       db.findAll('repairs'),
+      db.findAll('siteVisits'),
     ]);
+    const visitMap = new Map(siteVisits.map((v) => [v.date || v.id, Number(v.views || 0)]));
 
-    const orders = (branchId ? allOrders.filter((o) => o.branchId === branchId) : allOrders).filter(
-      (o) => !['cancelled', 'refunded'].includes(o.status)
-    );
-    const inventory = branchId ? allInventory.filter((i) => i.branchId === branchId) : allInventory;
+    const activeBranchObj = branchScope.activeBranchId
+      ? branches.find((b) => b.id === branchScope.activeBranchId)
+      : null;
+    const isSharedRevenue =
+      !branchScope.isSuperAdmin &&
+      activeBranchObj?.revenueMode === 'shared';
+
+    const matchBranch = (branchId) => (isSharedRevenue ? true : branchScope.matches(branchId));
+    const orderBranchMap = new Map(allOrders.map((o) => [o.id, o.branchId]));
+
+    const orders = allOrders
+      .filter((o) => matchBranch(o.branchId))
+      .filter((o) => !['cancelled', 'refunded'].includes(o.status));
+    const payments = allPayments.filter((p) => {
+      const bId = orderBranchMap.get(p.orderId);
+      if (!bId) return branchScope.isSuperAdmin || isSharedRevenue;
+      return matchBranch(bId);
+    });
+    const inventory = allInventory.filter((i) => matchBranch(i.branchId));
     const pMap = Object.fromEntries(products.map((p) => [p.id, p]));
     const catMap = Object.fromEntries(categories.map((c) => [c.id, c.name]));
 
@@ -183,6 +245,7 @@ export const reportController = {
         date,
         revenue: Number(dayOrders.reduce((s, o) => s + Number(o.totalUsd || 0), 0).toFixed(2)),
         orders: dayOrders.length,
+        viewers: date === todayDate ? websiteViewsToday : Number(visitMap.get(date) || 0),
       });
       breakdown.push({
         date,
@@ -238,6 +301,8 @@ export const reportController = {
         estimatedProfitUsd: Number((revenueUsd - cogsUsd).toFixed(2)),
         stockHealthPct: Number(stockHealthPct.toFixed(1)),
         totalUnits,
+        websiteViewsToday,
+        uniqueVisitorsToday,
       },
       trend,
       breakdown,

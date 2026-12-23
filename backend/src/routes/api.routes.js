@@ -20,9 +20,19 @@ import repairRoutes from '../modules/repairs/repair.routes.js';
 import telegramRoutes from '../modules/telegram/telegram.routes.js';
 import reportRoutes from '../modules/reports/report.routes.js';
 import uploadRoutes from '../modules/uploads/upload.routes.js';
+import branchRoutes from '../modules/branches/branch.routes.js';
 import { auditLogsRouter, settingsRouter } from '../modules/settings/settings.routes.js';
 
 const api = Router();
+
+function sanitizeLogoUrl(raw) {
+  if (raw === undefined) return undefined;
+  const val = String(raw || '').trim();
+  if (!val) return '';
+  if (val.length > 2048) return '';
+  if (/^(https?:\/\/|\/|data:image\/)/i.test(val)) return val;
+  return '';
+}
 
 api.get(
   '/health',
@@ -64,9 +74,11 @@ api.use('/categories', createCrudRouter({
   publicRead: true,
   beforeCreate: async (body) => {
     await cacheService.invalidatePrefix('web:');
+    const logoUrl = sanitizeLogoUrl(body.logoUrl);
     return {
       ...body,
       slug: (body.slug || body.name || '').trim().toLowerCase().replace(/\s+/g, '-'),
+      ...(logoUrl !== undefined ? { logoUrl } : {}),
       subCategories: Array.isArray(body.subCategories)
         ? body.subCategories.map((s) => String(s).trim()).filter(Boolean)
         : [],
@@ -75,15 +87,19 @@ api.use('/categories', createCrudRouter({
   },
   beforeUpdate: async (body) => {
     await cacheService.invalidatePrefix('web:');
-    if (body.subCategories !== undefined) {
-      return {
-        ...body,
-        subCategories: Array.isArray(body.subCategories)
-          ? body.subCategories.map((s) => String(s).trim()).filter(Boolean)
-          : [],
-      };
+    const next = { ...body };
+    if (body.logoUrl !== undefined) {
+      next.logoUrl = sanitizeLogoUrl(body.logoUrl);
     }
-    return body;
+    if (body.subCategories !== undefined) {
+      next.subCategories = Array.isArray(body.subCategories)
+        ? body.subCategories.map((s) => String(s).trim()).filter(Boolean)
+        : [];
+    }
+    return next;
+  },
+  afterDelete: async () => {
+    await cacheService.invalidatePrefix('web:');
   },
   permissions: { create: PERMISSIONS.PRODUCTS_CREATE, update: PERMISSIONS.PRODUCTS_UPDATE, delete: PERMISSIONS.PRODUCTS_DELETE },
 }));
@@ -95,9 +111,11 @@ api.use('/brands', createCrudRouter({
   publicRead: true,
   beforeCreate: async (body) => {
     await cacheService.invalidatePrefix('web:');
+    const logoUrl = sanitizeLogoUrl(body.logoUrl);
     return {
       ...body,
       slug: (body.slug || body.name || '').trim().toLowerCase().replace(/\s+/g, '-'),
+      ...(logoUrl !== undefined ? { logoUrl } : {}),
       series: Array.isArray(body.series)
         ? body.series.map((s) => String(s).trim()).filter(Boolean)
         : [],
@@ -106,24 +124,24 @@ api.use('/brands', createCrudRouter({
   },
   beforeUpdate: async (body) => {
     await cacheService.invalidatePrefix('web:');
-    if (body.series !== undefined) {
-      return {
-        ...body,
-        series: Array.isArray(body.series)
-          ? body.series.map((s) => String(s).trim()).filter(Boolean)
-          : [],
-      };
+    const next = { ...body };
+    if (body.logoUrl !== undefined) {
+      next.logoUrl = sanitizeLogoUrl(body.logoUrl);
     }
-    return body;
+    if (body.series !== undefined) {
+      next.series = Array.isArray(body.series)
+        ? body.series.map((s) => String(s).trim()).filter(Boolean)
+        : [];
+    }
+    return next;
+  },
+  afterDelete: async () => {
+    await cacheService.invalidatePrefix('web:');
   },
   permissions: { create: PERMISSIONS.PRODUCTS_CREATE, update: PERMISSIONS.PRODUCTS_UPDATE, delete: PERMISSIONS.PRODUCTS_DELETE },
 }));
 
-api.use('/branches', createCrudRouter({
-  collection: 'branches',
-  moduleName: 'branches',
-  permissions: { view: PERMISSIONS.DASHBOARD_VIEW, create: PERMISSIONS.SETTINGS_MANAGE, update: PERMISSIONS.SETTINGS_MANAGE, delete: PERMISSIONS.SETTINGS_MANAGE },
-}));
+api.use('/branches', branchRoutes);
 
 api.use('/warehouses', createCrudRouter({
   collection: 'warehouses',

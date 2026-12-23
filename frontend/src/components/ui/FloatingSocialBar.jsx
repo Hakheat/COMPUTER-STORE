@@ -1,6 +1,6 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { ChevronUp, Phone, Globe } from 'lucide-react';
+import { ChevronUp, MessageCircle, Phone, Globe, X } from 'lucide-react';
 import { apiClient } from '../../services/api/client.js';
 
 const DEFAULT_LINKS = [
@@ -89,6 +89,8 @@ export const SOCIAL_META = {
 };
 
 export function FloatingSocialBar() {
+  const [open, setOpen] = useState(false);
+
   const { data: apiLinks = [] } = useQuery({
     queryKey: ['public-social-links'],
     queryFn: async () => (await apiClient.get('/ecommerce/social-links')).data.data || [],
@@ -102,24 +104,49 @@ export function FloatingSocialBar() {
   }
 
   return (
-    <div className="fixed right-4 bottom-5 z-40 flex flex-col gap-2.5">
-      {links.map((item) => {
-        const meta = SOCIAL_META[item.platform] || SOCIAL_META.website;
-        const isTel = String(item.url || '').startsWith('tel:');
-        return (
-          <a
-            key={item.id}
-            href={item.url}
-            target={isTel ? undefined : '_blank'}
-            rel={isTel ? undefined : 'noopener noreferrer'}
-            title={item.label || meta.name}
-            aria-label={item.label || meta.name}
-            className={`h-11 w-11 rounded-full ${meta.bg} text-white shadow-lg flex items-center justify-center transition-transform duration-200 hover:scale-110 active:scale-95`}
-          >
-            {meta.icon}
-          </a>
-        );
-      })}
+    <div className="fixed right-3 bottom-4 z-40 flex flex-col items-center gap-1.5">
+      {/* Collapsible Social Links */}
+      <div
+        className={`flex flex-col items-center gap-1.5 transition-all duration-200 origin-bottom ${
+          open
+            ? 'opacity-100 scale-100 translate-y-0 pointer-events-auto'
+            : 'opacity-0 scale-90 translate-y-2 pointer-events-none h-0 overflow-hidden'
+        }`}
+        aria-hidden={!open}
+      >
+        {links.map((item) => {
+          const meta = SOCIAL_META[item.platform] || SOCIAL_META.website;
+          const isTel = String(item.url || '').startsWith('tel:');
+          return (
+            <a
+              key={item.id}
+              href={item.url}
+              target={isTel ? undefined : '_blank'}
+              rel={isTel ? undefined : 'noopener noreferrer'}
+              title={item.label || meta.name}
+              aria-label={item.label || meta.name}
+              tabIndex={open ? 0 : -1}
+              className={`h-9 w-9 rounded-full ${meta.bg} text-white shadow-md flex items-center justify-center transition-transform duration-150 hover:scale-110 active:scale-95 [&_svg]:h-4 [&_svg]:w-4`}
+            >
+              {meta.icon}
+            </a>
+          );
+        })}
+      </div>
+
+      {/* Toggle Open / Close Button */}
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        title={open ? 'Hide contact links' : 'Show contact links'}
+        aria-label={open ? 'Hide contact links' : 'Show contact links'}
+        aria-expanded={open}
+        className={`h-9 w-9 rounded-full text-white shadow-md flex items-center justify-center transition-all duration-150 hover:scale-110 active:scale-95 ${
+          open ? 'bg-slate-700 dark:bg-slate-600' : 'bg-[#2d22e0] hover:bg-[#241ab8]'
+        }`}
+      >
+        {open ? <X className="h-4 w-4" /> : <MessageCircle className="h-4 w-4" />}
+      </button>
 
       {/* Scroll to Top */}
       <button
@@ -127,9 +154,9 @@ export function FloatingSocialBar() {
         onClick={scrollToTop}
         title="Back to top"
         aria-label="Scroll to top"
-        className="h-11 w-11 rounded-full bg-slate-900 dark:bg-slate-800 border border-slate-700/60 text-white shadow-lg flex items-center justify-center transition-transform duration-200 hover:scale-110 active:scale-95"
+        className="h-9 w-9 rounded-full bg-slate-900 dark:bg-slate-800 border border-slate-700/60 text-white shadow-md flex items-center justify-center transition-transform duration-150 hover:scale-110 active:scale-95"
       >
-        <ChevronUp className="h-5 w-5" />
+        <ChevronUp className="h-4 w-4" />
       </button>
     </div>
   );

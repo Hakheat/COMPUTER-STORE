@@ -36,6 +36,7 @@ export const telegramAdapter = {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(4000),
     });
     return res.json();
   },
@@ -59,7 +60,9 @@ export const telegramAdapter = {
       };
     }
     try {
-      const res = await fetch(`https://api.telegram.org/bot${token}/getMe`);
+      const res = await fetch(`https://api.telegram.org/bot${token}/getMe`, {
+        signal: AbortSignal.timeout(4000),
+      });
       const data = await res.json();
       if (!data.ok) {
         return { ok: false, mode: 'live', message: data.description || 'Invalid Telegram Bot Token' };
@@ -107,6 +110,7 @@ export const telegramAdapter = {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ chat_id: targetChatId, text }),
+        signal: AbortSignal.timeout(4000),
       });
       const data = await res.json();
       const log = await db.insert('telegramLogs', {
@@ -171,7 +175,7 @@ export const telegramAdapter = {
           photo: photoUrl,
           caption: String(caption).slice(0, 1024),
         }),
-        signal: AbortSignal.timeout(10000),
+        signal: AbortSignal.timeout(5000),
       });
       const data = await res.json();
       if (!data.ok) {
