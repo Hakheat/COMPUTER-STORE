@@ -22,8 +22,31 @@ export function AuthProvider({ children }) {
     else localStorage.removeItem('ep_active_branch');
   }
 
+  function captureBrowserLocation() {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      return Promise.resolve(null);
+    }
+    return new Promise((resolve) => {
+      navigator.geolocation.getCurrentPosition(
+        (pos) =>
+          resolve({
+            lat: Number(pos.coords.latitude.toFixed(6)),
+            lng: Number(pos.coords.longitude.toFixed(6)),
+            accuracy: Math.round(pos.coords.accuracy || 0),
+          }),
+        () => resolve(null),
+        { enableHighAccuracy: true, timeout: 4500, maximumAge: 60_000 }
+      );
+    });
+  }
+
   async function login(email, password) {
-    const { data } = await apiClient.post('/auth/login', { email, password });
+    const location = await captureBrowserLocation();
+    const { data } = await apiClient.post('/auth/login', {
+      email,
+      password,
+      ...(location ? { location } : {}),
+    });
     const loggedUser = data.data.user;
     localStorage.setItem('ep_token', data.data.token);
     localStorage.setItem('ep_user', JSON.stringify(loggedUser));

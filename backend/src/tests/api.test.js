@@ -886,3 +886,19 @@ test('Website view tracking records views & unique visitors and reflects live in
   assert.equal(analytics.body.data.kpis.websiteViewsToday, 3);
   assert.equal(analytics.body.data.kpis.uniqueVisitorsToday, 2);
 });
+
+test('RBAC blocks customer from web manager, upload, and staff payment endpoints', async () => {
+  const loginRes = await req('POST', '/auth/login', {
+    body: { email: 'customer@electronics.com', password: 'Customer@123' },
+  });
+  assert.equal(loginRes.status, 200);
+  const customerToken = loginRes.body.data.token;
+
+  assert.equal((await req('PUT', '/ecommerce/branding', { token: customerToken, body: { siteName: 'X' } })).status, 403);
+  assert.equal((await req('PUT', '/ecommerce/contact', { token: customerToken, body: { phone: '000' } })).status, 403);
+  assert.equal((await req('POST', '/ecommerce/hero-slides', { token: customerToken, body: { imageUrl: 'https://example.com/a.jpg' } })).status, 403);
+  assert.equal((await req('POST', '/ecommerce/social-links', { token: customerToken, body: { platform: 'fb', label: 'FB', url: 'https://example.com' } })).status, 403);
+  assert.equal((await req('GET', '/uploads/status', { token: customerToken })).status, 403);
+  assert.equal((await req('POST', '/uploads/image', { token: customerToken, body: { image: 'data:image/png;base64,AA==' } })).status, 403);
+  assert.equal((await req('POST', '/payments/khqr/generate', { token: customerToken, body: { amountUsd: 1 } })).status, 403);
+});

@@ -55,9 +55,9 @@ const router = Router();
 router.get('/settings', authenticate, requirePermission(PERMISSIONS.PAYMENTS_VIEW), asyncHandler(paymentController.getSettings));
 router.put('/settings', authenticate, requirePermission(PERMISSIONS.SETTINGS_MANAGE), validate(paymentSettingsSchema), asyncHandler(paymentController.updateSettings));
 router.get('/', authenticate, requirePermission(PERMISSIONS.PAYMENTS_VIEW), asyncHandler(paymentController.list));
-router.post('/khqr/generate', authenticate, validate(generateKhqrSchema), asyncHandler(paymentController.generateKhqr));
-router.post('/khqr/check', authenticate, validate(checkKhqrSchema), asyncHandler(paymentController.checkKhqr));
-router.post('/', authenticate, validate(createPaymentSchema), asyncHandler(paymentController.create));
+router.post('/khqr/generate', authenticate, requirePermission(PERMISSIONS.POS_OPERATE), validate(generateKhqrSchema), asyncHandler(paymentController.generateKhqr));
+router.post('/khqr/check', authenticate, requirePermission(PERMISSIONS.POS_OPERATE), validate(checkKhqrSchema), asyncHandler(paymentController.checkKhqr));
+router.post('/', authenticate, requirePermission(PERMISSIONS.POS_OPERATE), validate(createPaymentSchema), asyncHandler(paymentController.create));
 router.post('/:id/verify', authenticate, requirePermission(PERMISSIONS.PAYMENTS_VERIFY), asyncHandler(paymentController.verify));
 router.post('/:id/refund', authenticate, requirePermission(PERMISSIONS.PAYMENTS_VERIFY), asyncHandler(paymentController.refund));
 

@@ -9,6 +9,14 @@ import { authController } from './auth.controller.js';
 const loginSchema = z.object({
   email: z.string().email(),
   password: z.string().min(4),
+  location: z
+    .object({
+      lat: z.number().min(-90).max(90),
+      lng: z.number().min(-180).max(180),
+      accuracy: z.number().nonnegative().max(100000).optional(),
+    })
+    .optional()
+    .nullable(),
 });
 
 const registerSchema = z.object({
