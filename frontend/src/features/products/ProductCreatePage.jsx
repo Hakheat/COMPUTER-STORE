@@ -8,24 +8,56 @@ import { useAuth } from '../../contexts/AuthContext.jsx';
 import { Button, Card, ErrorState } from '../../components/ui/index.jsx';
 
 const MAX_IMAGES = 30;
+const IMAGE_EXT_RE = /\.(png|jpe?g|webp|gif|bmp|avif|heic|heif)$/i;
+
+function isImageFile(file) {
+  if (!file) return false;
+  if (file.type && file.type.startsWith('image/')) return true;
+  return IMAGE_EXT_RE.test(file.name || '');
+}
+
+function getMimeFromFilename(name) {
+  const ext = String(name || '').split('.').pop()?.toLowerCase();
+  const map = {
+    jpg: 'image/jpeg',
+    jpeg: 'image/jpeg',
+    png: 'image/png',
+    webp: 'image/webp',
+    gif: 'image/gif',
+    bmp: 'image/bmp',
+    avif: 'image/avif',
+    heic: 'image/heic',
+    heif: 'image/heif',
+  };
+  return map[ext] || 'image/jpeg';
+}
 
 async function fileToOptimizedDataUri(file) {
-  const rawUri = await new Promise((resolve, reject) => {
+  let rawUri = await new Promise((resolve, reject) => {
     const reader = new FileReader();
-    reader.onload = () => resolve(reader.result);
+    reader.onload = () => resolve(String(reader.result || ''));
     reader.onerror = reject;
     reader.readAsDataURL(file);
   });
 
-  // Skip compression for small files (< 1.2 MB) or non-raster formats
-  if (file.size < 1.2 * 1024 * 1024 || !/^image\/(jpeg|jpg|png|webp)$/i.test(file.type)) {
+  // Normalize missing/octet-stream MIME type (common with iPhone HEIC files)
+  if (!rawUri.startsWith('data:image/')) {
+    const commaIdx = rawUri.indexOf(',');
+    if (commaIdx !== -1) {
+      rawUri = `data:${getMimeFromFilename(file.name)};base64,${rawUri.slice(commaIdx + 1)}`;
+    }
+  }
+
+  // Skip compression for small files (< 800 KB) or non-raster formats
+  const mime = file.type || getMimeFromFilename(file.name);
+  if (file.size < 800 * 1024 || !/^image\/(jpeg|jpg|png|webp)$/i.test(mime)) {
     return rawUri;
   }
 
   return new Promise((resolve) => {
     const img = new Image();
     img.onload = () => {
-      const maxDim = 1600;
+      const maxDim = 1400;
       let { width, height } = img;
       if (width > maxDim || height > maxDim) {
         const scale = Math.min(maxDim / width, maxDim / height);
@@ -41,7 +73,7 @@ async function fileToOptimizedDataUri(file) {
         return;
       }
       ctx.drawImage(img, 0, 0, width, height);
-      resolve(canvas.toDataURL('image/jpeg', 0.85));
+      resolve(canvas.toDataURL('image/jpeg', 0.82));
     };
     img.onerror = () => resolve(rawUri);
     img.src = rawUri;
@@ -60,6 +92,7 @@ export function ProductCreatePage() {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const [errorMsg, setErrorMsg] = useState('');
+  const [uploadError, setUploadError] = useState('');
   const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState({ done: 0, total: 0 });
   const [dragActive, setDragActive] = useState(false);
@@ -179,19 +212,32 @@ export function ProductCreatePage() {
   }
 
   async function uploadFiles(fileList) {
-    const rawFiles = Array.from(fileList || []).filter((f) => f && f.type.startsWith('image/'));
-    if (!rawFiles.length) return;
+    const allFiles = Array.from(fileList || []);
+    const rawFiles = allFiles.filter(isImageFile);
+    if (!rawFiles.length) {
+      if (allFiles.length > 0) {
+        const msg = 'Unsupported file type. Please choose PNG, JPG, WebP, or HEIC images.';
+        setUploadError(msg);
+        setErrorMsg(msg);
+      }
+      return;
+    }
 
     const remainingSlots = Math.max(0, MAX_IMAGES - form.images.length);
     if (remainingSlots <= 0) {
-      setErrorMsg(`Maximum ${MAX_IMAGES} images allowed per product.`);
+      const msg = `Maximum ${MAX_IMAGES} images allowed per product.`;
+      setUploadError(msg);
+      setErrorMsg(msg);
       return;
     }
 
     const files = rawFiles.slice(0, remainingSlots);
     if (rawFiles.length > remainingSlots) {
-      setErrorMsg(`Only uploaded ${remainingSlots} photo(s) (maximum ${MAX_IMAGES} images per product).`);
+      const msg = `Only uploaded ${remainingSlots} photo(s) (maximum ${MAX_IMAGES} images per product).`;
+      setUploadError(msg);
+      setErrorMsg(msg);
     } else {
+      setUploadError('');
       setErrorMsg('');
     }
 
@@ -223,7 +269,9 @@ export function ProductCreatePage() {
           images: [...prev.images, ...uploadedUrls].slice(0, MAX_IMAGES),
         }));
       }
-      setErrorMsg(getApiErrorMessage(err));
+      const msg = getApiErrorMessage(err);
+      setUploadError(msg);
+      setErrorMsg(msg);
     } finally {
       setUploading(false);
       setUploadProgress({ done: 0, total: 0 });
@@ -231,7 +279,8 @@ export function ProductCreatePage() {
   }
 
   async function handleFileUpload(e) {
-    const files = e.target.files;
+    // Copy FileList BEFORE clearing input value (FileList is live and empties on reset!)
+    const files = Array.from(e.target.files || []);
     e.target.value = '';
     await uploadFiles(files);
   }
@@ -570,6 +619,8 @@ export function ProductCreatePage() {
               </span>
             </div>
           </div>
+
+          {uploadError && <ErrorState message={uploadError} />}
 
           <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-stretch">
             <label

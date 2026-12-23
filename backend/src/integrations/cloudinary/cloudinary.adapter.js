@@ -41,8 +41,18 @@ export const cloudinaryAdapter = {
     form.append('signature', signature);
 
     const url = `https://api.cloudinary.com/v1_1/${cloudinaryConfig.cloudName}/image/upload`;
-    const res = await fetch(url, { method: 'POST', body: form });
-    const data = await res.json();
+    const res = await fetch(url, {
+      method: 'POST',
+      body: form,
+      signal: AbortSignal.timeout(25000),
+    });
+    const text = await res.text();
+    let data = {};
+    try {
+      data = text ? JSON.parse(text) : {};
+    } catch {
+      data = { error: { message: `Invalid Cloudinary response (${res.status})` } };
+    }
 
     if (!res.ok || data.error) {
       throw new Error(data?.error?.message || `Cloudinary upload failed (${res.status})`);
